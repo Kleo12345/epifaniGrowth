@@ -11,9 +11,10 @@ import json
 from datetime import date
 from pathlib import Path
 
-from core.reels import xmas_leader
+from core.reels import bottom_after_10, home_advantage, manager_bounce, promoted, xmas_leader
 
-QUEUE = [xmas_leader]   # add new reel modules here, in the order they should be posted
+# Posting order: add new reel modules here. Christmas first (it goes stale after 25 December).
+QUEUE = [xmas_leader, bottom_after_10, manager_bounce, promoted, home_advantage]
 
 STATE_PATH = Path(__file__).resolve().parents[2] / "assets" / "output" / "reels_state.json"
 
