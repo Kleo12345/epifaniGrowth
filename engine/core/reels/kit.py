@@ -83,6 +83,11 @@ def text_c(d, y: float, s: str, f, fill, alpha: float = 1.0, max_w: int = MAX_TE
     return y
 
 
+def read_time(text: str) -> float:
+    """Seconds a line must stay fully on screen to be read: a second to notice it, then ~3 words a second."""
+    return 1.0 + 0.33 * len(text.split()) if text else 0.0
+
+
 def ball(d, cx: float, cy: float, r: float, col, good: bool) -> None:
     d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=col)
     k, wd = r * 0.45, max(3, int(r / 5))
@@ -102,6 +107,11 @@ class Hook:
     subs: list = field(default_factory=list)   # [(text, size, color)]
     dur: float = 2.8
     y: int = 520
+
+    def __post_init__(self):
+        # the first sub-line fades in by ~1.25 s; give it reading time, but keep the opening quick
+        if self.subs:
+            self.dur = min(3.5, max(self.dur, 1.25 + read_time(self.subs[0][0])))
 
     def draw(self, d, img, t):
         t += 0.45                      # already on screen in the first frame (the feed starts there)
@@ -137,6 +147,11 @@ class Balls:
     dur: float = 8.0
     good_word: str = ""
     bad_word: str = ""
+
+    def __post_init__(self):
+        # the final count lands at 0.6 + fill_secs; the caption fades in a second later
+        tail = (1.4 + read_time(self.caption)) if self.caption else 2.2
+        self.dur = max(self.dur, 0.6 + self.fill_secs + tail)
 
     def _xy(self, k):
         cell = 74
@@ -200,6 +215,12 @@ class Bars:
     note: str = ""
     dur: float = 5.0
     gap: float = 0.55
+
+    def __post_init__(self):
+        n = len(self.bars)
+        last_bar = 0.4 + (n - 1) * self.gap + 0.9 + 2.0          # last value shown and read
+        note = (0.4 + n * self.gap + 0.6 + 0.5 + read_time(self.note)) if self.note else 0.0
+        self.dur = max(self.dur, last_bar, note)
 
     def draw(self, d, img, t):
         a = ease(t / 0.4)

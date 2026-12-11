@@ -161,7 +161,9 @@ def ball(d: ImageDraw.ImageDraw, cx: float, cy: float, r: float, col, mark: str)
 # ----------------------------------------------------------------------------- scenes
 # Times in seconds. Text stays between y=180 and y=1560: Reels covers the bottom ~350 px with its own UI.
 
-T_HOOK, T_GRID, T_TWIST, T_END, T_STOP = 0.0, 2.8, 10.2, 14.4, 18.0
+# Each scene holds its last line for its reading time (kit.read_time: 1 s + ~3 words a second):
+# the Arsenal line appears 6.5 s into the grid, the twist's closing line 3.1 s into the twist.
+T_HOOK, T_GRID, T_TWIST, T_END, T_STOP = 0.0, 3.4, 13.2, 20.0, 23.6
 
 
 def scene_hook(d, t, F):
