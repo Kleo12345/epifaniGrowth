@@ -32,6 +32,7 @@ stale "generating" state treats it the same way.
 """
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -48,7 +49,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from core import telegram_bot as tg
 from core.daily_report import daily_report, retry_pending_analysis
-from core.social_publish import configured_platforms, publish
+from core.social_publish import _instagram_permalink, configured_platforms, publish
 from core.content_calendar import calendar_entry
 from core.prediction_fetcher import fetch_picks, fetch_performance, fetch_recent_winners
 from core.script_generator import (
@@ -60,20 +61,32 @@ from core.script_generator import (
     platform_captions,
     project_day,
 )
-from core import won_tickets
+from core import analytics, reels, series, slides, won_tickets
 from core.video_builder import build_journey_video, stop_mpt
-from publishers.upload_post_publisher import post_instagram_story, refresh_instagram_token
+from publishers.upload_post_publisher import (post_instagram_carousel, post_instagram_story,
+                                              refresh_instagram_token)
 from tools.push_social import push as push_social
 
 TIMEZONE = "Europe/Athens"
 PROMPT_HOUR, PROMPT_MINUTE = 8, 50
 REPORT_HOUR, REPORT_MINUTE = 22, 30
+# CONTENT_MODE=series: the daily video is an episode of the voting serial (core/series.py) instead
+# of the calendar's founder video. SLIDES=on adds the 17:30 slideshow (core/slides.py).
+SERIES_MODE = os.getenv("CONTENT_MODE", "journey").strip().lower() == "series"
+# CONTENT_MODE=reels: the daily video is the next "Myth or Data" reel (core/reels), built from the
+# match database with its own soundtrack; Approve posts it to every connected platform.
+REELS_MODE = os.getenv("CONTENT_MODE", "journey").strip().lower() == "reels"
+SLIDES_ON = os.getenv("SLIDES", "off").strip().lower() == "on"
+SLIDES_HOUR, SLIDES_MINUTE = 17, 30   # the day's slideshow, sent for approval (video goes out in the morning)
 TICKETS_HOUR, TICKETS_MINUTE = 8, 0  # after the epifani server grades last night's matches (~07:15 Athens)
 
 STATE_PATH = Path(__file__).resolve().parent / "assets" / "output" / "journey_state.json"
 OFFSET_PATH = Path(__file__).resolve().parent / "assets" / "output" / "telegram_offset.txt"
 # tickets_state.json: {day, paths, posted, disclaimer_month} — see job_won_tickets
 TICKETS_STATE_PATH = Path(__file__).resolve().parent / "assets" / "output" / "tickets_state.json"
+# slides_state.json: {date, status, topic, title, paths, caption, url, next_topic} — see job_slides
+# status: awaiting_approval | posting | posted | error; next_topic indexes slides.TOPICS
+SLIDES_STATE_PATH = Path(__file__).resolve().parent / "assets" / "output" / "slides_state.json"
 
 
 # ── State ──────────────────────────────────────────────────────────
@@ -182,9 +195,70 @@ def _generate_and_send(state: dict) -> None:
         _recover_from_crash(state, e)
 
 
+def _build_series_episode(state: dict) -> None:
+    """Series mode: write the next episode (yesterday's vote decides it), build it, send for approval."""
+    tg.send_message("⚙️ Writing today's episode, hang tight...")
+    try:
+        ep = series.write_episode(state.get("feedback") or "")
+    except series.EpisodeQualityError as e:
+        state["status"] = "error"
+        state["attempts"] += 1
+        _save_state(state)
+        tg.send_message(f"✗ {e}", reply_markup=tg.RETRY_KEYBOARD)
+        return
+    video = series.build_video(ep)
+    caps = series.captions(ep)
+    first = next(iter(caps.values()))
+    state.update(video_path=str(video), captions=caps, feedback=None, status="awaiting_approval",
+                 attempts=state["attempts"] + 1,
+                 script={"day": ep["episode"], "milestone": state["milestone"],
+                         "voiceover": " ".join(series.narration(ep)),
+                         "caption": first["caption"], "hashtags": first["hashtags"]})
+    _save_state(state)
+    votes = ep["votes"]
+    vote = "" if not votes else (
+        f"\nYesterday's vote: {ep['prev_choice']['a']['key']} {votes['a']} - {votes['b']} {ep['prev_choice']['b']['key']}"
+        + ("" if votes["voted"] else " (no winner: the model chose)"))
+    tg.send_message(_caption_preview(caps))
+    msg = tg.send_video(str(video), reply_markup=tg.APPROVE_KEYBOARD,
+                        caption=f"{series.TITLE} day {ep['episode']} - attempt {state['attempts']}{vote}\n"
+                                f"Today's choice: {ep['choice']['a']['key']} or {ep['choice']['b']['key']}")
+    state["video_message_id"] = msg["message_id"]
+    _save_state(state)
+
+
+def _build_reel(state: dict) -> None:
+    """Reels mode: build the day's data reel (same reel on Regenerate) and send it for approval."""
+    mod = reels.next_reel(state.get("reel"))
+    if mod is None:
+        state["status"] = "error"
+        _save_state(state)
+        tg.send_message("✗ No reel left to build: add a new one to core/reels/QUEUE.")
+        return
+    tg.send_message(f"⚙️ Building today's reel: {mod.TITLE}")
+    res = mod.build()
+    state.update(reel=res["name"], video_path=res["video_path"], captions=res["captions"], feedback=None,
+                 status="awaiting_approval", attempts=state["attempts"] + 1,
+                 script={"day": 0, "milestone": res["title"], "voiceover": "",
+                         "caption": res["captions"]["instagram"]["caption"],
+                         "hashtags": res["captions"]["instagram"]["hashtags"]})
+    _save_state(state)
+    tg.send_message(_caption_preview(res["captions"]))
+    msg = tg.send_video(res["video_path"], reply_markup=tg.APPROVE_KEYBOARD,
+                        caption=f"Reel: {res['title']} ({reels.left() - 1} more in the queue after this)")
+    state["video_message_id"] = msg["message_id"]
+    _save_state(state)
+
+
 def _build_and_send(state: dict) -> None:
     state["status"] = "generating"
     _save_state(state)
+    if state.get("kind") == "series":
+        _build_series_episode(state)
+        return
+    if state.get("kind") == "reel":
+        _build_reel(state)
+        return
 
     feedback = state.get("feedback")
     hook_style = hook_style_for_calendar(state.get("hook"))
@@ -280,6 +354,23 @@ def job_generate_daily() -> None:
     state = _today_state()
     if state["status"] != "idle":
         return
+    if SERIES_MODE:
+        state.update(kind="series", fam=None, hook=None,
+                     milestone=f"{series.TITLE} day {series.load_state()['episode'] + 1}")
+        _save_state(state)
+        _generate_and_send(state)
+        return
+    if REELS_MODE:
+        mod = reels.next_reel()
+        if mod is None:
+            state["status"] = "error"
+            _save_state(state)
+            tg.send_message("📭 No new reel in the queue today: add one to core/reels/QUEUE.")
+            return
+        state.update(kind="reel", reel=mod.NAME, fam=None, hook=None, milestone=mod.TITLE)
+        _save_state(state)
+        _generate_and_send(state)
+        return
     day = project_day()
     entry = calendar_entry(day)
     if entry is None:
@@ -352,6 +443,8 @@ def _publish(state: dict) -> None:
         else:
             failed.append(p)
             lines.append(f"✗ {p}: {r['error']}")
+    if state.get("kind") == "reel" and state.get("reel") and posted:
+        reels.mark_posted(state["reel"])   # out on at least one platform: tomorrow builds the next reel
     _save_state(state)
     tg.send_message("\n\n".join(lines),
                     reply_markup=tg.RETRY_POST_KEYBOARD if failed else None)
@@ -378,7 +471,7 @@ def _tickets_state() -> dict:
 
 
 def job_won_tickets() -> None:
-    """08:00 Athens — yesterday's top-5 winning public picks as Story tickets, sent for approval.
+    """08:00 Athens — yesterday's top-5 winning public picks as Story tickets, posted straight away.
     The first batch of each month opens with the highlight's disclaimer story."""
     day = (date.today() - timedelta(days=1)).isoformat()
     st = _tickets_state()
@@ -399,8 +492,10 @@ def job_won_tickets() -> None:
         tg.send_message(f"🎟 No winning public picks on {day} ({n_picks} settled) — no tickets today.")
         return
     tg.send_photos(paths, caption=f"🎟 Won tickets {day}: top {len(paths) - new_month} of {n_won}/{n_picks} calls")
-    note = f"\nNew month: start a highlight 'Won tickets · {date.fromisoformat(day):%b %Y}' with the disclaimer first." if new_month else ""
-    tg.send_message(f"Post these {len(paths)} as Instagram Stories?{note}", reply_markup=tg.POST_TICKETS_KEYBOARD)
+    if new_month:
+        tg.send_message(f"New month: start a highlight 'Won tickets · {date.fromisoformat(day):%b %Y}' "
+                        "with the disclaimer first.")
+    _post_tickets()  # auto-post; a failure leaves a Retry button
 
 
 def send_month_recap(month: str) -> None:
@@ -435,6 +530,7 @@ def _post_tickets() -> None:
             st["posted"].append(p)
         except Exception as e:
             errors.append(f"{Path(p).name}: {e}")
+            print(f"  ⚠ story post failed: {Path(p).name}: {e}")
             break  # keep the order: stop at the first failure, retry resumes here
     if any("disclaimer_" in p for p in st["posted"]):
         st["disclaimer_month"] = st["day"][:7]
@@ -444,6 +540,64 @@ def _post_tickets() -> None:
         tg.send_message(f"{msg}\n✗ {errors[0]}", reply_markup=tg.POST_TICKETS_KEYBOARD)
     else:
         tg.send_message(f"{msg} Add them to this month's highlight in the app.")
+
+
+# ── Slideshows ─────────────────────────────────────────────────────
+
+def _slides_state() -> dict:
+    return json.loads(SLIDES_STATE_PATH.read_text()) if SLIDES_STATE_PATH.exists() else {}
+
+
+def _save_slides_state(st: dict) -> None:
+    SLIDES_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    SLIDES_STATE_PATH.write_text(json.dumps(st, indent=2))
+
+
+def job_slides(force: bool = False) -> None:
+    """17:30 Athens — today's slideshow to Telegram with Post / New take buttons.
+    force=True rebuilds the same topic (the New take button)."""
+    today = date.today().isoformat()
+    st = _slides_state()
+    if st.get("date") == today and not force:
+        return
+    topic = slides.TOPICS[st.get("next_topic", 0) % len(slides.TOPICS)]
+    st.update(date=today, status="error", topic=topic)
+    _save_slides_state(st)
+    try:
+        show = slides.build_slideshow(topic)
+    except Exception as e:
+        print(f"  ⚠ slides failed: {e}")
+        tg.send_message(f"⚠️ Today's slides failed: {e}", reply_markup=tg.SLIDES_RETRY_KEYBOARD)
+        return
+    st.update(status="awaiting_approval", title=show["title"], paths=show["paths"], caption=show["caption"])
+    _save_slides_state(st)
+    tg.send_photos(show["paths"], caption=f"🖼 Slides: {show['title']}")
+    tg.send_message(f"Caption:\n{show['caption']}\n\nPost these as an Instagram carousel?",
+                    reply_markup=tg.SLIDES_KEYBOARD)
+
+
+def _post_slides() -> None:
+    """Publish the approved slideshow as an Instagram carousel and log it for the nightly report."""
+    st = _slides_state()
+    if st.get("status") != "awaiting_approval":
+        return  # already posted, mid-post (double tap), or nothing built
+    st["status"] = "posting"
+    _save_slides_state(st)
+    try:
+        media_id = post_instagram_carousel([Path(p) for p in st["paths"]], st["caption"])
+    except Exception as e:
+        print(f"  ⚠ slides post failed: {e}")
+        st["status"] = "awaiting_approval"
+        _save_slides_state(st)
+        tg.send_message(f"✗ Instagram carousel failed: {str(e)[:300]}", reply_markup=tg.SLIDES_KEYBOARD)
+        return
+    url = _instagram_permalink(media_id)
+    analytics.log_social_post("instagram", media_id, url, {
+        "day": project_day(), "kind": "slides", "caption": st["caption"], "voiceover": st["title"]})
+    st.update(status="posted", url=url, next_topic=st.get("next_topic", 0) + 1)
+    _save_slides_state(st)
+    tg.send_message(f"✅ instagram: {url or 'posted'}\n\nTikTok takes photo posts only from the app: "
+                    "save the album above, post it as photos and paste the caption.")
 
 
 def job_push_social() -> None:
@@ -474,6 +628,13 @@ def handle_update(update: dict) -> None:
         tg.answer_callback(cq["id"])
 
         data = cq.get("data")
+        if data in ("post_slides", "regen_slides"):  # independent of the video's daily state
+            tg.edit_reply_markup(cq["message"]["message_id"])
+            if data == "post_slides":
+                _post_slides()
+            elif _slides_state().get("status") in ("awaiting_approval", "error"):
+                job_slides(force=True)
+            return
         if data == "post_tickets":  # independent of the video's daily state
             tg.edit_reply_markup(cq["message"]["message_id"])
             _post_tickets()
@@ -489,6 +650,9 @@ def handle_update(update: dict) -> None:
         if data == "approve":
             state["status"] = "approved"
             _save_state(state)
+            draft = series.load_state().get("draft") if state.get("kind") == "series" else None
+            if draft:  # the episode is canon from here; its choice is open for votes
+                series.commit(draft)
             tg.edit_reply_markup(cq["message"]["message_id"])
             _publish(state)
         elif data == "regenerate":
@@ -503,6 +667,15 @@ def handle_update(update: dict) -> None:
         return
 
     text = message["text"].strip()
+    m = re.fullmatch(r"votes?\s+(\d+)\s+(\d+)", text, re.I)
+    if m:  # comment counts from platforms the engine can't read, for the open choice
+        st = series.add_votes(int(m.group(1)), int(m.group(2)))
+        if st.get("choice"):
+            tg.send_message(f"🗳 Added to tomorrow's count: {st['choice']['a']['key']} {m.group(1)}, "
+                            f"{st['choice']['b']['key']} {m.group(2)} (on top of Instagram's comments).")
+        else:
+            tg.send_message("No choice is open for votes yet.")
+        return
     state = _today_state()
 
     if state["status"] == "awaiting_milestone":
@@ -550,12 +723,22 @@ def run() -> None:
         id="nightly_report",
         misfire_grace_time=None,
     )
-    scheduler.add_job(
-        job_won_tickets,
-        CronTrigger(hour=TICKETS_HOUR, minute=TICKETS_MINUTE, timezone=TIMEZONE),
-        id="won_tickets",
-        misfire_grace_time=None,
-    )
+    # TICKETS=off stops the 08:00 won-ticket Stories ("winning picks" posts, held back until the
+    # February verdict on the model).
+    if os.getenv("TICKETS", "on").strip().lower() != "off":
+        scheduler.add_job(
+            job_won_tickets,
+            CronTrigger(hour=TICKETS_HOUR, minute=TICKETS_MINUTE, timezone=TIMEZONE),
+            id="won_tickets",
+            misfire_grace_time=None,
+        )
+    if SLIDES_ON:
+        scheduler.add_job(
+            job_slides,
+            CronTrigger(hour=SLIDES_HOUR, minute=SLIDES_MINUTE, timezone=TIMEZONE),
+            id="slides",
+            misfire_grace_time=None,
+        )
     # Retry net: re-runs the (idempotent) catch-up so a day that crashed back to idle,
     # or a wake from sleep the cron missed, gets generated without a restart.
     scheduler.add_job(_catch_up_if_missed, "interval", minutes=15, id="retry_catch_up")

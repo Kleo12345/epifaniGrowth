@@ -205,7 +205,7 @@ def post_instagram_story(image_path: Path) -> str:
     if not resp.ok:
         raise RuntimeError(f"Instagram story container failed: {resp.text[:300]}")
     container_id = resp.json()["id"]
-    for _ in range(12):
+    for _ in range(24):  # publishing before FINISHED fails with "Media ID is not available"
         status = requests.get(f"{IG_GRAPH}/{container_id}", headers=headers,
                               params={"fields": "status_code"}, timeout=20).json().get("status_code")
         if status == "FINISHED":
@@ -213,10 +213,55 @@ def post_instagram_story(image_path: Path) -> str:
         if status == "ERROR":
             raise RuntimeError("Instagram failed to process the story image.")
         time.sleep(5)
+    else:
+        raise TimeoutError(f"Instagram story image still {status} after 2 min.")
     pub = requests.post(f"{IG_GRAPH}/me/media_publish", headers=headers,
                         data={"creation_id": container_id}, timeout=30)
     if not pub.ok:
         raise RuntimeError(f"Instagram story publish failed: {pub.text[:300]}")
+    print(f"  ✓ Instagram Story published: {image_path.name} -> {pub.json()['id']}")
+    return pub.json()["id"]
+
+
+def _wait_instagram_container(container_id: str, headers: dict, what: str, tries: int = 24) -> None:
+    """Publishing before FINISHED fails with "Media ID is not available"."""
+    status = None
+    for _ in range(tries):
+        status = requests.get(f"{IG_GRAPH}/{container_id}", headers=headers,
+                              params={"fields": "status_code"}, timeout=20).json().get("status_code")
+        if status == "FINISHED":
+            return
+        if status == "ERROR":
+            raise RuntimeError(f"Instagram failed to process the {what}.")
+        time.sleep(5)
+    raise TimeoutError(f"Instagram {what} still {status} after {tries * 5 // 60} min.")
+
+
+def post_instagram_carousel(image_paths: list[Path], caption: str) -> str:
+    """Publish 2-10 JPEGs as one swipeable feed post; returns the media id."""
+    if not 2 <= len(image_paths) <= 10:
+        raise ValueError(f"An Instagram carousel takes 2-10 images, got {len(image_paths)}.")
+    headers = {"Authorization": f"Bearer {os.environ['INSTAGRAM_ACCESS_TOKEN']}"}
+    children = []
+    for path in image_paths:
+        resp = requests.post(f"{IG_GRAPH}/me/media", headers=headers, timeout=30,
+                             data={"image_url": _temp_public_url(Path(path)), "is_carousel_item": "true"})
+        if not resp.ok:
+            raise RuntimeError(f"Instagram carousel image failed ({Path(path).name}): {resp.text[:300]}")
+        children.append(resp.json()["id"])
+    for child in children:
+        _wait_instagram_container(child, headers, "carousel image")
+    resp = requests.post(f"{IG_GRAPH}/me/media", headers=headers, timeout=30,
+                         data={"media_type": "CAROUSEL", "children": ",".join(children), "caption": caption})
+    if not resp.ok:
+        raise RuntimeError(f"Instagram carousel container failed: {resp.text[:300]}")
+    container_id = resp.json()["id"]
+    _wait_instagram_container(container_id, headers, "carousel")
+    pub = requests.post(f"{IG_GRAPH}/me/media_publish", headers=headers,
+                        data={"creation_id": container_id}, timeout=30)
+    if not pub.ok:
+        raise RuntimeError(f"Instagram carousel publish failed: {pub.text[:300]}")
+    print(f"  ✓ Instagram carousel published: {len(children)} slides -> {pub.json()['id']}")
     return pub.json()["id"]
 
 

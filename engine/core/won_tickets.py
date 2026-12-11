@@ -71,6 +71,8 @@ def top_singles(picks: pd.DataFrame, n: int) -> list[dict]:
     if wins.empty:  # an empty league.map() comes back as strings, and odds * strings raises
         return []
     wins = wins.assign(score=wins.odds * wins.league.map(fame)).sort_values("score", ascending=False)
+    # one ticket per match: its 1X2 and DNB calls on the same side read as the same slip twice
+    wins = wins.drop_duplicates(["date", "homeTeam", "awayTeam"])
     per_league = wins.drop_duplicates("league")
     top = pd.concat([per_league, wins.drop(per_league.index)]).head(n)
     return top.sort_values("score", ascending=False).drop(columns="score").to_dict("records")
@@ -110,7 +112,7 @@ def pick_text(p: dict) -> tuple[str, str]:
     """(the call in plain words, slip market line)."""
     team = {"H": p["homeTeam"], "A": p["awayTeam"]}.get(p["prediction"])
     if p["market"] == "DNB":
-        return f"{team} not to lose", "Draw No Bet"
+        return f"{team} to win", "Draw No Bet · stake back on a draw"
     if p["market"].startswith("Result"):
         sign = {"H": "1", "D": "X", "A": "2"}[p["prediction"]]
         return (f"{team} to win" if team else "Draw"), f"Match result · {sign}"

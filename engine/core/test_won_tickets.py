@@ -32,20 +32,28 @@ def test_top_singles_by_odds_and_voids_dont_count(tmp_path, monkeypatch):
 
 
 def test_one_league_cannot_take_every_slot():
-    rows = [{**BASE, "id": f"fr{i}", "odds": 3.0 - i / 10} for i in range(6)]
-    rows += [{**BASE, "id": "at", "league": "Bundesliga-Austria-01", "odds": 1.4},
-             {**BASE, "id": "us", "league": "MLS-USA-01", "odds": 1.6}]
+    rows = [{**BASE, "id": f"fr{i}", "homeTeam": f"fr{i}", "odds": 3.0 - i / 10} for i in range(6)]
+    rows += [{**BASE, "id": "at", "homeTeam": "at", "league": "Bundesliga-Austria-01", "odds": 1.4},
+             {**BASE, "id": "us", "homeTeam": "us", "league": "MLS-USA-01", "odds": 1.6}]
     top = w.top_singles(pd.DataFrame(rows), 5)
     assert [p["id"] for p in top] == ["fr0", "fr1", "fr2", "us", "at"]  # 3 leagues, odds order
 
 
 def test_famous_league_outranks_bigger_odds_elsewhere():
-    rows = [{**BASE, "id": "se", "league": "Allsvenskan-Sweden-01", "odds": 2.9},
-            {**BASE, "id": "pl", "league": "Premier-League-England-01", "odds": 2.0},
-            {**BASE, "id": "it", "league": "Serie-A-Italy", "odds": 2.1},  # id has no -01 suffix
-            {**BASE, "id": "at", "league": "Bundesliga-Austria-01", "odds": 3.1}]
+    rows = [{**BASE, "id": "se", "homeTeam": "se", "league": "Allsvenskan-Sweden-01", "odds": 2.9},
+            {**BASE, "id": "pl", "homeTeam": "pl", "league": "Premier-League-England-01", "odds": 2.0},
+            {**BASE, "id": "it", "homeTeam": "it", "league": "Serie-A-Italy", "odds": 2.1},  # no -01 suffix
+            {**BASE, "id": "at", "homeTeam": "at", "league": "Bundesliga-Austria-01", "odds": 3.1}]
     assert [p["id"] for p in w.top_singles(pd.DataFrame(rows), 3)] == ["it", "at", "pl"]
     assert w.fame("Serie-A-Italy") == w.fame("Premier-League-England-01") == 1.5
+
+
+def test_one_single_per_match():
+    """A match's 1X2 and DNB wins on the same side would be the same slip twice."""
+    rows = [{**BASE, "id": "x12", "homeTeam": "Valladolid", "prediction": "A", "odds": 2.4},
+            {**BASE, "id": "dnb", "homeTeam": "Valladolid", "market": "DNB", "prediction": "A", "odds": 1.8},
+            {**BASE, "id": "other", "homeTeam": "Oviedo", "odds": 1.5}]
+    assert [p["id"] for p in w.top_singles(pd.DataFrame(rows), 5)] == ["x12", "other"]
 
 
 def test_doubles_need_both_legs_won_and_skip_dnb():
@@ -79,7 +87,7 @@ def test_labels():
     assert w.league_name("Ligue-1-France-01") == "Ligue 1 · France"
     assert w.league_name("MLS-USA-01") == "MLS · USA"
     p = dict(homeTeam="Metz", awayTeam="Pau FC")
-    assert w.pick_text({**p, "market": "DNB", "prediction": "A"}) == ("Pau FC not to lose", "Draw No Bet")
+    assert w.pick_text({**p, "market": "DNB", "prediction": "A"}) == ("Pau FC to win", "Draw No Bet · stake back on a draw")
     assert w.pick_text({**p, "market": "Result (1/X/2)", "prediction": "D"}) == ("Draw", "Match result · X")
     assert w.pick_text({**p, "market": "U/O-2.5", "prediction": "U"})[0] == "Under 2.5 goals"
 

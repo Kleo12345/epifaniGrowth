@@ -27,8 +27,17 @@ RETRY_KEYBOARD = {
 RETRY_POST_KEYBOARD = {
     "inline_keyboard": [[{"text": "📤 Retry failed platforms", "callback_data": "retry_post"}]]
 }
+SLIDES_KEYBOARD = {
+    "inline_keyboard": [[
+        {"text": "✅ Post slides", "callback_data": "post_slides"},
+        {"text": "🔁 New take", "callback_data": "regen_slides"},
+    ]]
+}
+SLIDES_RETRY_KEYBOARD = {
+    "inline_keyboard": [[{"text": "🔁 Try again", "callback_data": "regen_slides"}]]
+}
 POST_TICKETS_KEYBOARD = {
-    "inline_keyboard": [[{"text": "📤 Post as Instagram Stories", "callback_data": "post_tickets"}]]
+    "inline_keyboard": [[{"text": "📤 Post / retry Instagram Stories", "callback_data": "post_tickets"}]]
 }
 
 

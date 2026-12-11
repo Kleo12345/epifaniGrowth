@@ -194,8 +194,8 @@ def digest(today: str | None = None, errors: dict | None = None) -> str:
     lines.append("\nPOSTS (latest numbers; + = growth since yesterday):")
     by_day: dict = {}
     for r in rows:
-        by_day.setdefault((r["day"], r["date"]), []).append(r)
-    for (d, posted), group in sorted(by_day.items(), key=lambda kv: kv[0][1], reverse=True):
+        by_day.setdefault((r["day"], r["date"], r["kind"]), []).append(r)  # a day's video and slides stay apart
+    for (d, posted, _), group in sorted(by_day.items(), key=lambda kv: kv[0][1], reverse=True):
         g = group[0]
         age = (date.fromisoformat(today) - date.fromisoformat(posted)).days
         opener = (g["voiceover"] or "").split(".")[0][:140]
@@ -215,10 +215,15 @@ def digest(today: str | None = None, errors: dict | None = None) -> str:
 
 
 _ANALYST = """You are the growth analyst for Epifani, a solo founder's AI football-prediction
-platform (epifanii.com, $30/mo subscription). Socials are top-of-funnel only: short daily
+platform (epifanii.com, free to use; the goal is free signups). Socials are top-of-funnel only: short daily
 "Founder's Journey" build-in-public videos (TikTok, Instagram Reels, YouTube Shorts, X),
 following a 44-day content calendar. Each post is tagged [kind/fam/hook]: kind = journey
-(daily topic) or record (weekly model track-record); fam = content family; hook = opening style.
+(daily topic), record (weekly model track-record) or slides (an Instagram carousel for football
+fans, on test against the videos since 2026-11-20; its "opening line" is the slideshow title and it
+has no watch time, so judge it on reach, saves, shares and follows) or series (an episode of "The
+Wrong Signing", a cartoon serial whose viewers vote in the comments on what happens next; its day
+number is the episode number and comments are its key metric); fam = content family; hook =
+opening style.
 
 Hard constraint: the account must read as a developer building an AI in public, never a
 tipster/betting account (platforms remove betting-advice content). Never suggest betting

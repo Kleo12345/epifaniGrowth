@@ -7,7 +7,8 @@ requests>=2.31.0
 PyYAML>=6.0
 APScheduler>=3.10.0,<4.0.0
 tzdata>=2024.1
-edge-tts>=7.0.0
+# 7.2.x gets a 403 from Microsoft's voice service (checked 2026-11-20)
+edge-tts>=7.3.1
 numpy>=1.26.0
 pygame>=2.5.0
 # avatar background removal (lazy import in core/asset_loop.py)
