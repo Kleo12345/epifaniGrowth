@@ -172,15 +172,15 @@ def _dash_config() -> dict:
     return {k.strip(): v.strip() for k, v in pairs}
 
 
-def push(reset_history: bool = False) -> bool:
-    """Collect and send to the dashboard. Quietly skips when ~/.bot_dashboard.env is missing.
-    reset_history=True makes the dashboard drop its stored chart history first (after
-    changing what's counted, so the charts don't show a fake jump)."""
+def push(reset_history: bool = False, snap: dict | None = None) -> bool:
+    """Collect (or take `snap`, already collected) and send to the dashboard. Quietly skips when
+    ~/.bot_dashboard.env is missing. reset_history=True makes the dashboard drop its stored chart
+    history first (after changing what's counted, so the charts don't show a fake jump)."""
     cfg = _dash_config()
     if not cfg.get("DASH_URL") or not cfg.get("PUSH_SECRET"):
         return False
     r = requests.post(f"{cfg['DASH_URL'].rstrip('/')}/api/social",
-                      json={**snapshot(), "reset_history": reset_history},
+                      json={**(snap if snap is not None else snapshot()), "reset_history": reset_history},
                       headers={"x-push-secret": cfg["PUSH_SECRET"]}, timeout=30)
     r.raise_for_status()
     return True

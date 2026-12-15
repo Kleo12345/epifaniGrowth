@@ -65,7 +65,8 @@ from core import analytics, reels, series, slides, won_tickets
 from core.video_builder import build_journey_video, stop_mpt
 from publishers.upload_post_publisher import (post_instagram_carousel, post_instagram_story,
                                               refresh_instagram_token)
-from tools.push_social import push as push_social
+from tools import comment_watch
+from tools.push_social import push as push_social, snapshot as social_snapshot
 
 TIMEZONE = "Europe/Athens"
 PROMPT_HOUR, PROMPT_MINUTE = 8, 50
@@ -601,11 +602,21 @@ def _post_slides() -> None:
 
 
 def job_push_social() -> None:
-    """Every 30 min: channel views/followers to the Bot Dashboard's Social tab."""
+    """Every 30 min: collect the channels' stats once, send them to the Bot Dashboard's Social tab,
+    and alert on Telegram about new comments (tools/comment_watch.py)."""
     try:
-        push_social()
+        snap = social_snapshot()
+    except Exception as e:
+        print(f"  ⚠ social stats collection failed: {e}")
+        return
+    try:
+        push_social(snap=snap)
     except Exception as e:
         print(f"  ⚠ social dashboard push failed: {e}")
+    try:
+        comment_watch.check(snap)
+    except Exception as e:
+        print(f"  ⚠ comment check failed: {e}")
 
 
 def job_retry_analysis() -> None:
