@@ -75,3 +75,23 @@ def table(x: pd.DataFrame) -> pd.DataFrame:
     t = x.groupby("team").agg(pts=("pts", "sum"), gf=("gf", "sum"), ga=("ga", "sum"))
     t["gd"] = t.gf - t.ga
     return t.sort_values(["pts", "gd", "gf"], ascending=False)
+
+
+# The European leagues with five complete seasons (Belgium three); used by the reels that pool leagues.
+EUROPE = [f for f in NAMES if NAMES[f] in (
+    "Premier League", "LaLiga", "Serie A", "Bundesliga", "Ligue 1", "Eredivisie", "Liga Portugal",
+    "Scottish Prem", "Süper Lig", "Championship", "2. Bundesliga", "Segunda", "Serie B", "Ligue 2",
+    "Austria", "Belgium", "Switzerland")]
+
+
+def complete_seasons(folders: list):
+    """Yield (folder, season, matches) for every complete season of the given leagues."""
+    for folder in folders:
+        df = load(folder)
+        for season, g in df.groupby("Season"):
+            if complete(g, season):
+                yield folder, int(season), g
+
+
+def season_label(season: int) -> str:
+    return f"{season}/{str(season + 1)[2:]}"

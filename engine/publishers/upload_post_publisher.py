@@ -2,7 +2,15 @@
 Direct publishers for TikTok and Instagram Reels using their official free Developer APIs.
 Replaces the paid Upload-Post service integration.
 """
+import atexit
+import functools
+import http.server
 import os
+import re
+import secrets
+import shutil
+import subprocess
+import threading
 import time
 from pathlib import Path
 import requests
@@ -107,31 +115,117 @@ def _litterbox(video_path: Path) -> str:
     return url
 
 
-def _uguu(video_path: Path) -> str:
-    """uguu.se keeps uploads 3h and returns a direct file URL."""
-    with open(video_path, "rb") as f:
-        resp = requests.post("https://uguu.se/upload", files={"files[]": f},
-                             headers=_HOST_UA, timeout=300)
-    try:
-        url = resp.json()["files"][0]["url"]
-    except Exception:
-        raise RuntimeError(f"uguu {resp.status_code} {resp.text[:120]}")
-    return url
+class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, format, *args):  # noqa: A002 - matches the base signature
+        pass
+
+
+class _TunnelShare:
+    """Serve files from this machine through a Cloudflare quick tunnel
+    (https://<random>.trycloudflare.com, no account needed). Only one folder with a
+    random name is served; the tunnel and the files go away IDLE_S after last use."""
+
+    IDLE_S = 20 * 60
+    URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.root = Path.home() / ".cache" / "epifani-share"
+        self.proc = self.httpd = self.base = self.timer = None
+
+    def _bin(self) -> str:
+        cand = os.getenv("CLOUDFLARED_BIN") or shutil.which("cloudflared") \
+            or str(Path.home() / "bin" / "cloudflared")
+        if not Path(cand).is_file():
+            raise RuntimeError(f"cloudflared not found ({cand})")
+        return cand
+
+    def _start(self) -> None:
+        shutil.rmtree(self.root, ignore_errors=True)
+        serve_dir = self.root / secrets.token_urlsafe(16)
+        serve_dir.mkdir(parents=True)
+        handler = functools.partial(_QuietHandler, directory=str(self.root))
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+        log = self.root / "cloudflared.log"
+        self.proc = subprocess.Popen(
+            [self._bin(), "tunnel", "--no-autoupdate", "--url",
+             f"http://127.0.0.1:{self.httpd.server_address[1]}"],
+            stdout=subprocess.DEVNULL, stderr=open(log, "w"))
+        for _ in range(60):
+            m = self.URL_RE.search(log.read_text(errors="ignore"))
+            if m:
+                self.base = f"{m.group(0)}/{serve_dir.name}"
+                self.serve_dir = serve_dir
+                return
+            if self.proc.poll() is not None:
+                break
+            time.sleep(1)
+        tail = log.read_text(errors="ignore")[-300:]
+        self._stop()
+        raise RuntimeError(f"cloudflared gave no tunnel URL: {tail}")
+
+    def _stop(self) -> None:
+        if self.proc:
+            self.proc.terminate()
+            try:
+                self.proc.wait(10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+        if self.httpd:
+            self.httpd.shutdown()
+            self.httpd.server_close()
+        self.proc = self.httpd = self.base = None
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def _idle_stop(self) -> None:
+        with self.lock:
+            self._stop()
+
+    def url_for(self, path) -> str:
+        path = Path(path)  # callers pass str or Path
+        with self.lock:
+            if self.timer:
+                self.timer.cancel()
+            if not self.proc or self.proc.poll() is not None:
+                self._stop()
+                self._start()
+            name = f"{secrets.token_urlsafe(8)}{path.suffix.lower()}"
+            shutil.copyfile(path, self.serve_dir / name)
+            url = f"{self.base}/{name}"
+            self.timer = threading.Timer(self.IDLE_S, self._idle_stop)
+            self.timer.daemon = True
+            self.timer.start()
+        # A fresh tunnel name takes a few seconds to resolve; check it from outside
+        # before Instagram tries, or Meta caches the failure.
+        last = ""
+        for _ in range(30):
+            try:
+                r = requests.head(url, timeout=15)
+                if r.status_code == 200:
+                    return url
+                last = str(r.status_code)
+            except requests.RequestException as e:
+                last = type(e).__name__
+            time.sleep(3)
+        raise RuntimeError(f"tunnel URL not reachable ({last})")
+
+
+_tunnel = _TunnelShare()
+atexit.register(_tunnel._idle_stop)  # don't leave cloudflared running after short scripts
 
 
 def _temp_public_url(video_path: Path) -> str:
-    """Instagram's API only takes a public video_url (it rejects direct uploads for
-    this login type), so park the file on a short-lived anonymous host. Plain catbox
-    stopped accepting anonymous uploads ("Invalid uploader"), and tmpfiles.org's /dl/
-    links now redirect to an HTML page. Litterbox has 500 outages, so retry it and
-    fall back to uguu.se."""
+    """Instagram's API only takes a public video_url/image_url (it rejects direct
+    uploads for this login type). Anonymous file hosts kept dying (catbox, tmpfiles,
+    uguu.se gone; litterbox 'Invalid uploader' since 2026-12-11), so serve the file
+    from this machine through a Cloudflare quick tunnel; litterbox stays as fallback."""
     errors = []
-    for wait, host in ((0, _litterbox), (30, _litterbox), (0, _uguu), (30, _uguu)):
-        time.sleep(wait)
+    for host in (_tunnel.url_for, _litterbox):
         try:
             return host(video_path)
         except Exception as e:
-            errors.append(str(e)[:80])
+            errors.append(f"{getattr(host, '__name__', 'host')}: {str(e)[:150]}")
     raise RuntimeError(f"Temporary video hosting failed: {' | '.join(errors)}")
 
 

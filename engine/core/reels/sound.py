@@ -136,13 +136,40 @@ def music(duration: float, drums_from: float = 0.0) -> np.ndarray:
     return m
 
 
-def write_wav(path: Path, duration: float, events: list, drums_from: float = 0.0) -> Path:
+def _duck(n: int, spans: list, depth: float = 0.3, ramp: float = 0.15) -> np.ndarray:
+    """Gain curve that dips to `depth` during each (start, end) span, with short ramps."""
+    g = np.ones(n)
+    r = int(ramp * SR)
+    for a, b in spans:
+        i, j = max(0, int(a * SR) - r), min(n, int(b * SR) + r)
+        if i >= j:
+            continue
+        seg = np.full(j - i, depth)
+        k = min(r, (j - i) // 2)
+        if k:
+            seg[:k] = np.linspace(1, depth, k)
+            seg[-k:] = np.linspace(depth, 1, k)
+        g[i:j] = np.minimum(g[i:j], seg)
+    return g
+
+
+def write_wav(path: Path, duration: float, events: list, drums_from: float = 0.0,
+              voice: list | None = None) -> Path:
+    """voice: [(t_seconds, samples, sample_rate)] spoken lines; music and effects dip under them."""
     m = music(duration, drums_from)
     fx = np.zeros_like(m)
     for t, kind, kw in events:
         fn, gain = SFX[kind]
         _add(fx, t, fn(**kw), gain)
-    mix = 0.75 * m + fx
+    vo, spans = np.zeros_like(m), []
+    for t, samples, sr in voice or []:
+        s = np.asarray(samples, dtype=float)
+        if sr != SR:   # plain linear resample; fine for speech
+            s = np.interp(np.arange(int(len(s) * SR / sr)) * sr / SR, np.arange(len(s)), s)
+        s = s / max(1e-9, float(np.abs(s).max()))
+        _add(vo, t, s, 0.9)
+        spans.append((t, t + len(s) / SR))
+    mix = (0.75 * m + fx) * _duck(len(m), spans) + vo
     fade = int(1.2 * SR)
     mix[-fade:] *= np.linspace(1, 0, fade)
     mix = np.tanh(mix * 1.4) / np.tanh(1.4)          # soft limiter

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from core.reels import sound
+from core.reels import sound, voice
 
 ENGINE = Path(__file__).resolve().parents[2]
 OUT_DIR = ENGINE / "assets" / "output" / "reels"
@@ -107,6 +107,8 @@ class Hook:
     subs: list = field(default_factory=list)   # [(text, size, color)]
     dur: float = 2.8
     y: int = 520
+    say: str = ""          # spoken line (only when REEL_VOICE is on)
+    say_at: float = 0.15
 
     def __post_init__(self):
         # the first sub-line fades in by ~1.25 s; give it reading time, but keep the opening quick
@@ -147,6 +149,9 @@ class Balls:
     dur: float = 8.0
     good_word: str = ""
     bad_word: str = ""
+    say: str = ""
+    say_at: float = 0.3
+    counter_color: tuple = RED   # GREEN when the counter counts the good outcome
 
     def __post_init__(self):
         # the final count lands at 0.6 + fill_secs; the caption fades in a second later
@@ -164,7 +169,7 @@ class Balls:
         bad = sum(1 for g in self.items[:shown] if not g)
         a = ease(t / 0.4)
         y = text_c(d, 200, self.title, font(50, "Medium"), WHITE, a)
-        text_c(d, max(280, y + 10), self.counter(shown, bad), font(104), RED, a)
+        text_c(d, max(280, y + 10), self.counter(shown, bad), font(104), self.counter_color, a)
         for k, good in enumerate(self.items):
             cx, cy = self._xy(k)
             p = pop((t - (0.6 + k / n * self.fill_secs)) / 0.25)
@@ -215,12 +220,19 @@ class Bars:
     note: str = ""
     dur: float = 5.0
     gap: float = 0.55
+    say: str = ""
+    say_at: float = 0.3
+    last_pause: float = 0.0   # extra wait before the last bar, so the answer lands on its own
 
     def __post_init__(self):
         n = len(self.bars)
-        last_bar = 0.4 + (n - 1) * self.gap + 0.9 + 2.0          # last value shown and read
-        note = (0.4 + n * self.gap + 0.6 + 0.5 + read_time(self.note)) if self.note else 0.0
+        last_bar = self.start(n - 1) + 0.9 + 2.0          # last value shown and read
+        note = (self.start(n - 1) + self.gap + 0.6 + 0.5 + read_time(self.note)) if self.note else 0.0
         self.dur = max(self.dur, last_bar, note)
+
+    def start(self, k: int) -> float:
+        """When bar k starts growing."""
+        return 0.4 + k * self.gap + (self.last_pause if k == len(self.bars) - 1 else 0.0)
 
     def draw(self, d, img, t):
         a = ease(t / 0.4)
@@ -231,7 +243,7 @@ class Bars:
         full = 760
         for k, b in enumerate(self.bars):
             yy = y + 40 + k * row
-            st = 0.4 + k * self.gap
+            st = self.start(k)
             g = ease((t - st) / 0.8)
             col = GREEN if b.get("good") else RED
             d.text((100, yy), b["label"], font=font(48 if big else 40, "Medium"),
@@ -249,13 +261,18 @@ class Bars:
                 d.text((100 + d.textlength(b["value"], font=vf) + 28, by + bh + 22), b["sub"],
                        font=font(38 if big else 32, "Regular"), fill=mix(BG, GREY, ta))
         if self.note:
-            text_c(d, 1400, self.note, font(46, "Medium"), CYAN, ease((t - 0.4 - n * self.gap - 0.6) / 0.5))
+            text_c(d, 1400, self.note, font(46, "Medium"), CYAN, ease((t - self.start(n - 1) - self.gap - 0.6) / 0.5))
 
     def events(self, t0):
         ev = [(t0, "whoosh", {})]
+        n = len(self.bars)
+        if self.last_pause >= 0.6:   # build-up before the answer
+            ev.append((t0 + self.start(n - 1) - 0.8, "riser", {"length": 0.8}))
         for k, b in enumerate(self.bars):
-            ev.append((t0 + 0.4 + k * self.gap + 0.8, "pop" if b.get("good") else "thud",
+            ev.append((t0 + self.start(k) + 0.8, "pop" if b.get("good") else "thud",
                        {"pitch": 0.8} if b.get("good") else {}))
+        if self.last_pause >= 0.6:
+            ev.append((t0 + self.start(n - 1) + 0.8, "bell", {"freq": 880.0}))
         return ev
 
 
@@ -265,6 +282,8 @@ class End:
     lines: list            # [(text, size, color)]
     cta: str = "Comment below"
     dur: float = 3.6
+    say: str = ""
+    say_at: float = 0.3
 
     def draw(self, d, img, t):
         y = 470
@@ -302,9 +321,27 @@ def _avatar():
 
 # ----------------------------------------------------------------------------- render
 
+def _voice_lines(scenes: list) -> list:
+    """Speak each scene's `say` when REEL_VOICE is on; a scene is
+    lengthened when its speech would run past its end. Returns [(scene_index, at, samples, sr)]."""
+    if not voice.enabled():
+        return []
+    out = []
+    for i, s in enumerate(scenes):
+        for at, text in [(getattr(s, "say_at", 0.3), getattr(s, "say", ""))]:
+            r = voice.speak(text)
+            if r is None:
+                continue
+            smp, sr = r
+            out.append((i, at, smp, sr))
+            s.dur = max(s.dur, at + len(smp) / sr + 0.5)
+    return out
+
+
 def render(scenes: list, out: Path, source: str = "") -> Path:
     """Draw every scene in order, add the soundtrack, write an H.264 MP4 (what all three platforms take)."""
     out.parent.mkdir(parents=True, exist_ok=True)
+    spoken = _voice_lines(scenes)
     starts, t0 = [], 0.0
     for s in scenes:
         starts.append(t0)
@@ -312,7 +349,8 @@ def render(scenes: list, out: Path, source: str = "") -> Path:
     total = t0
     events = [e for s, st in zip(scenes, starts) for e in s.events(st)]
     first_beat = scenes[0].dur if isinstance(scenes[0], Hook) else 0.0
-    wav = sound.write_wav(out.with_suffix(".wav"), total, events, drums_from=first_beat)
+    voice_track = [(starts[i] + at, smp, sr) for i, at, smp, sr in spoken]
+    wav = sound.write_wav(out.with_suffix(".wav"), total, events, drums_from=first_beat, voice=voice_track)
     ff = subprocess.Popen(
         ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
          "-r", str(FPS), "-i", "-", "-i", str(wav), "-shortest",

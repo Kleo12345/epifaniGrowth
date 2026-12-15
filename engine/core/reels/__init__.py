@@ -11,10 +11,14 @@ import json
 from datetime import date
 from pathlib import Path
 
-from core.reels import bottom_after_10, home_advantage, manager_bounce, promoted, xmas_leader
+from core.reels import (attack_defence, bottom_after_10, common_score, forty_points, home_advantage,
+                        manager_bounce, nba_what_wins, possession, promoted, sure_thing, unpredictable,
+                        xmas_leader)
 
 # Posting order: add new reel modules here. Christmas first (it goes stale after 25 December).
-QUEUE = [xmas_leader, bottom_after_10, manager_bounce, promoted, home_advantage]
+# nba_what_wins is the first test outside football: compare its numbers with the football reels.
+QUEUE = [xmas_leader, bottom_after_10, manager_bounce, promoted, home_advantage,
+         possession, common_score, nba_what_wins, sure_thing, forty_points, attack_defence, unpredictable]
 
 STATE_PATH = Path(__file__).resolve().parents[2] / "assets" / "output" / "reels_state.json"
 

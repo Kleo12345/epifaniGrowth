@@ -39,13 +39,15 @@ def build() -> dict:
     scenes = [
         kit.Hook([("Home advantage:", 104, kit.WHITE), ("where is it biggest?", 100, kit.CYAN)],
                  [(f"We checked {F['matches']:,} matches.", 52, kit.WHITE),
-                  (f"{k} leagues · 2021/22 to today", 42, kit.GREY)]),
+                  (f"{k} leagues · 2021/22 to today", 42, kit.GREY)],
+                 say="Where is home advantage biggest in football?"),
         kit.Bars("Biggest home advantage", [_bar(r, True) for r in top],
                  note=f"{top[0]['league']}: home teams win {top[0]['home'] * 100:.0f}% of matches.", dur=5.0,
-                 gap=0.4),
+                 gap=0.4, say=f"{top[0]['league']}. Home teams win {top[0]['home'] * 100:.0f} percent.",
+                 say_at=2.4),
         kit.Bars("Smallest home advantage", [_bar(r, False) for r in bottom], note=sa_note, dur=5.0, gap=0.4),
         kit.End([("Hardest away ground", 64, kit.WHITE), ("you've ever been to?", 92, kit.CYAN)],
-                cta="Comment it"),
+                cta="Comment it", say="What's the hardest away ground you've ever been to?"),
     ]
     source = f"Data: Epifani match database · {k} leagues · {F['matches']:,} matches since 2021/22 · share of home wins"
     long = (f"Home-win share across {F['matches']:,} matches in {k} leagues since 2021/22. Biggest: "

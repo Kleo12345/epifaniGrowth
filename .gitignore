@@ -15,3 +15,6 @@ node_modules/
 # db / storage
 *.db
 storage/
+
+# voice model for the reels (340 MB; download URLs in engine/core/reels/voice.py)
+engine/assets/models/
