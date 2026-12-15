@@ -7,6 +7,9 @@ scenes in kit.py (dur, draw(d, img, t), events(t0), optional say/say_at), each w
                scorelines race each other in a ranking                          (flaps, whistle, crowd)
     Plinko     matches dropping through a peg board into result bins            (peg taps, clinks)
     Tug        a tug of war between two answers, one real case per pull         (pops, riser, whistles)
+    Gauge      a dial whose needle swings to each value, ticking as it goes      (ticks, pops, riser)
+    Ladder     teams dropping onto their points total, a line to beat           (pops, stamps)
+    MapReveal  a map of Europe, leagues lighting up on their cities             (clinks, riser, bell)
 """
 import math
 from dataclasses import dataclass
@@ -15,7 +18,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from core.reels import clubs
-from core.reels.kit import (BG, CYAN, GREEN, GREY, RED, W, WHITE, ease, font, mix, read_time,
+from core.reels.kit import (BG, CYAN, GREEN, GREY, RED, W, WHITE, ease, font, mix, pop, read_time,
                             text_c, ball)
 
 AMBER = (255, 190, 60)
@@ -458,4 +461,326 @@ class Tug:
         e = t0 + self._end
         ev += [(e, "whistle", {"length": 0.22}), (e + 0.32, "whistle", {"length": 0.22}),
                (e + 0.64, "whistle", {"length": 0.7}), (e + 0.7, "bell", {"freq": 880.0})]
+        return ev
+
+
+# ----------------------------------------------------------------------------- dial
+
+@dataclass
+class Gauge:
+    """A big dial: for each item the needle swings to its value (ticking as it goes); results pile up
+    in a list below. The last item is the answer and waits a beat before its swing."""
+    title: str
+    items: list             # [{"label", "value" 0-1}] in order; the last is the answer
+    lo: float = 0.3
+    hi: float = 0.8
+    mark: tuple = (0.5, "COIN FLIP")
+    per: float = 1.7
+    last_pause: float = 1.0
+    note: str = ""
+    dur: float = 8.0
+    say: str = ""
+    say_at: float = 0.3
+
+    CX, CY, R = 540, 960, 360
+
+    def __post_init__(self):
+        n = len(self.items)
+        self._s = [0.6 + k * self.per + (self.last_pause if k == n - 1 else 0.0) for k in range(n)]
+        self._end = self._s[-1] + 1.0
+        tail = (0.8 + read_time(self.note)) if self.note else 2.0
+        self.dur = max(self.dur, self._end + tail)
+
+    def _ang(self, v):
+        f = min(max((v - self.lo) / (self.hi - self.lo), 0.0), 1.0)
+        return math.pi * (1 - f)          # pi = left end, 0 = right end
+
+    def _xy(self, v, r):
+        a = self._ang(v)
+        return self.CX + r * math.cos(a), self.CY - r * math.sin(a)
+
+    def _swing(self, k, u):
+        """Needle value u seconds after item k starts: from the previous value, overshoot, settle."""
+        v0 = self.items[k - 1]["value"] if k else self.lo
+        v1 = self.items[k]["value"]
+        return v0 + (v1 - v0) * pop(u / 0.9)
+
+    def _needle(self, t):
+        k = max([i for i, s in enumerate(self._s) if t >= s], default=-1)
+        if k < 0:
+            return self.lo, -1
+        return self._swing(k, t - self._s[k]), k
+
+    def draw(self, d, img, t):
+        a = ease(t / 0.4)
+        text_c(d, 200, self.title, font(50, "Medium"), WHITE, a)
+        v, k = self._needle(t)
+        if k >= 0:
+            lab = self.items[k]["label"]
+            text_c(d, 330, lab, font(70), CYAN, ease((t - self._s[k]) / 0.25))
+        cx, cy, r = self.CX, self.CY, self.R
+        steps = 60
+        for i in range(steps):
+            v0 = self.lo + (self.hi - self.lo) * i / steps
+            v1 = self.lo + (self.hi - self.lo) * (i + 1) / steps
+            col = mix(RED, GREEN, min(1, max(0, (v0 - self.mark[0]) / (self.hi - self.mark[0]))))
+            col = mix(BG, mix((60, 60, 72), col, 0.85 if v0 >= self.mark[0] else 0.25), a)
+            d.line([self._xy(v0, r), self._xy(v1, r)], fill=col, width=34)
+        tf = font(34, "Medium")
+        x = self.lo
+        while x <= self.hi + 1e-9:
+            p0, p1 = self._xy(x, r - 30), self._xy(x, r + 24)
+            d.line([p0, p1], fill=mix(BG, GREY, a), width=4)
+            s = f"{x:.0%}"
+            lx, ly = self._xy(x, r + 64)
+            d.text((lx - d.textlength(s, font=tf) / 2, ly - 18), s, font=tf, fill=mix(BG, GREY, a))
+            x += 0.1
+        mx, my = self._xy(self.mark[0], r - 74)
+        mf = font(30, "Medium")
+        d.text((mx - d.textlength(self.mark[1], font=mf) / 2, my - 10), self.mark[1], font=mf, fill=mix(BG, AMBER, a))
+        nx, ny = self._xy(v, r - 40)
+        d.line([(cx, cy), (nx, ny)], fill=WHITE, width=12)
+        d.ellipse((cx - 30, cy - 30, cx + 30, cy + 30), fill=WHITE)
+        if k >= 0:
+            landed = ease((t - self._s[k] - 0.5) / 0.3)
+            win = k == len(self.items) - 1
+            col = GREEN if self.items[k]["value"] >= self.mark[0] + 0.05 else AMBER
+            text_c(d, cy + 60, f"{v:.0%}", font(120), mix(WHITE, col, landed) if not win else mix(WHITE, GREEN, landed))
+        done = [i for i, s in enumerate(self._s) if t >= s + 1.0]
+        y = 1250
+        lf = font(38, "Medium")
+        for i in done[-5:] if len(done) <= 5 else done[-5:]:
+            it = self.items[i]
+            c = GREEN if it["value"] >= self.mark[0] + 0.05 else AMBER
+            d.text((150, y), it["label"], font=lf, fill=WHITE)
+            s = f"{it['value']:.0%}"
+            d.text((930 - d.textlength(s, font=lf), y), s, font=lf, fill=c)
+            y += 56
+        if self.note:
+            text_c(d, 1250 + 56 * min(5, len(done)) + 20, self.note, font(42, "Medium"), CYAN,
+                   ease((t - self._end - 0.3) / 0.5))
+
+    def events(self, t0):
+        ev = []
+        n = len(self.items)
+        for k, s in enumerate(self._s):
+            if k == n - 1 and self.last_pause >= 0.6:
+                ev.append((t0 + s - 0.9, "riser", {"length": 0.9}))
+            last = None
+            for j in range(1, 46):           # a tick every 2 points the needle passes
+                u = j * 0.02
+                bucket = int(self._swing(k, u) * 50)
+                if last is not None and bucket != last:
+                    ev.append((t0 + s + u, "flap", {"pitch": (bucket % 10) / 10}))
+                last = bucket
+            ev.append((t0 + s + 0.9, "pop", {"pitch": min(1.0, self.items[k]["value"])}))
+        ev.append((t0 + self._s[-1] + 0.95, "bell", {"freq": 880.0}))
+        return ev
+
+
+# ----------------------------------------------------------------------------- points ladder
+
+@dataclass
+class Ladder:
+    """A points ladder: each team drops onto its total as a chip in its club colour; chips past the
+    line flash red with a stamp. The highlighted case gets its name at the end."""
+    title: str
+    items: list             # [{"team" (file name), "pts" int}] in drop order
+    counter: object         # callable (shown, over_line) -> str
+    line: float = 40
+    highlight: int = -1     # index into items
+    caption: str = ""
+    span: float = 6.0
+    dur: float = 9.0
+    say: str = ""
+    say_at: float = 0.3
+
+    def __post_init__(self):
+        pts = [it["pts"] for it in self.items]
+        self._lo = 5 * (min(pts) // 5)
+        self._hi = max(max(pts), self.line) + 3
+        self._t = _accel_times(len(self.items), 0.7, self.span, 0.55, slow=2, slow_gap=0.8)
+        self._land = [t + 0.35 for t in self._t]
+        self._end = self._land[-1]
+        tail = (1.4 + read_time(self.caption)) if self.caption else 2.0
+        self.dur = max(self.dur, self._end + tail)
+        seen: dict = {}
+        self._slot = []
+        for it in self.items:
+            self._slot.append(seen.get(it["pts"], 0))
+            seen[it["pts"]] = seen.get(it["pts"], 0) + 1
+        self._step = 860 / (self._hi - self._lo)
+
+    def _y(self, p):
+        return 1420 - (p - self._lo) * self._step
+
+    def draw(self, d, img, t):
+        a = ease(t / 0.4)
+        y = text_c(d, 190, self.title, font(48, "Medium"), WHITE, a)
+        landed = [i for i, l in enumerate(self._land) if t >= l]
+        over = sum(self.items[i]["pts"] >= self.line for i in landed)
+        text_c(d, max(270, y + 6), self.counter(len(landed), over), font(80), RED, a)
+        tf = font(30, "Medium")
+        p = self._lo
+        while p <= self._hi:
+            yy = self._y(p)
+            d.line((150, yy, 175, yy), fill=mix(BG, GREY, a), width=3)
+            d.text((140 - d.textlength(str(p), font=tf), yy - 17), str(p), font=tf, fill=mix(BG, GREY, a))
+            p += 5
+        d.line((175, self._y(self._hi), 175, self._y(self._lo)), fill=mix(BG, (70, 72, 86), a), width=3)
+        ly = self._y(self.line)
+        for x in range(185, 1000, 28):
+            d.line((x, ly, x + 16, ly), fill=mix(BG, RED, a), width=4)
+        lf = font(36)
+        d.text((990 - d.textlength(f"{self.line:g} pts", font=lf), ly - 46), f"{self.line:g} pts", font=lf,
+               fill=mix(BG, RED, a))
+        r = max(8, min(13, self._step * 0.48))
+        for i, it in enumerate(self.items):
+            u = t - self._t[i]
+            if u < 0:
+                continue
+            ty = self._y(it["pts"])
+            yy = 470 + (ty - 470) * min(1.0, u / 0.35) ** 2
+            x = 210 + self._slot[i] * (2 * r + 16)
+            d.ellipse((x - r, yy - r, x + r, yy + r), fill=clubs.colour(it["team"]), outline=(150, 150, 156), width=2)
+            if t >= self._land[i] and it["pts"] >= self.line:
+                g = 1 - ease((t - self._land[i]) / 0.5)
+                rr = r + 5 + 10 * g
+                d.ellipse((x - rr, yy - rr, x + rr, yy + rr), outline=RED, width=4)
+        if 0 <= self.highlight < len(self.items):
+            h = ease((t - self._end - 0.4) / 0.4)
+            if h > 0:
+                it = self.items[self.highlight]
+                x = 210 + self._slot[self.highlight] * (2 * r + 16)
+                yy = self._y(it["pts"])
+                d.ellipse((x - r - 14, yy - r - 14, x + r + 14, yy + r + 14), outline=mix(BG, WHITE, h), width=5)
+                s = f"{clubs.name(it['team'])}  {it['pts']} pts"
+                nf = font(40)
+                d.text((x + r + 30, yy - 60), s, font=nf, fill=mix(BG, WHITE, h))
+        if self.caption:
+            text_c(d, 1470, self.caption, font(40, "Medium"), CYAN, ease((t - self._end - 0.9) / 0.4))
+
+    def events(self, t0):
+        ev = []
+        span = max(1, self._hi - self._lo)
+        for i, (it, l) in enumerate(zip(self.items, self._land)):
+            gap = (self._t[i + 1] - self._t[i]) if i + 1 < len(self._t) else 1.0
+            if it["pts"] >= self.line:
+                ev.append((t0 + l, "stamp", {}))
+            elif gap > 0.12 or i % 2 == 0:
+                ev.append((t0 + l, "pop", {"pitch": (it["pts"] - self._lo) / span}))
+        if 0 <= self.highlight:
+            ev.append((t0 + self._end + 0.4, "whoosh", {}))
+        ev.append((t0 + self._end + 0.2, "bell", {"freq": 660.0}))
+        return ev
+
+
+# ----------------------------------------------------------------------------- map
+
+_MAP: dict = {}
+LON0, LON1, LAT0, LAT1 = -11.0, 31.0, 35.0, 60.8
+_KX = math.cos(math.radians(48))
+_S = 990 / ((LON1 - LON0) * _KX)
+MAP_TOP = 360
+
+
+def _proj(lon, lat):
+    return 45 + (lon - LON0) * _KX * _S, MAP_TOP + (LAT1 - lat) * _S
+
+
+def _countries():
+    if not _MAP:
+        import json
+        from core.reels.kit import ENGINE
+        g = json.loads((ENGINE / "assets" / "data" / "geo" / "europe.json").read_text())
+        _MAP["c"] = {c["iso"]: [[_proj(x, y) for x, y in r] for r in c["rings"]] for c in g["countries"]}
+    return _MAP["c"]
+
+
+def _base_map():
+    if "img" not in _MAP:
+        im = Image.new("RGB", (W, 1920), BG)
+        d = ImageDraw.Draw(im)
+        for rings in _countries().values():
+            for r in rings:
+                if len(r) >= 3:
+                    d.polygon(r, fill=(30, 31, 38), outline=(66, 68, 82))
+        _MAP["img"] = im.crop((0, MAP_TOP - 40, W, MAP_TOP + 960))
+    return _MAP["img"]
+
+
+@dataclass
+class MapReveal:
+    """A map of Europe: leagues light up one by one on their city with their number, coloured from the
+    best value (green) to the worst (red); the answer comes last and its country glows."""
+    title: str
+    items: list             # [{"league", "iso", "lat", "lon", "value" 0-1}] in reveal order; last = answer
+    note: str = ""
+    span: float = 6.0
+    last_pause: float = 1.2
+    dur: float = 9.0
+    say: str = ""
+    say_at: float = 0.3
+
+    def __post_init__(self):
+        n = len(self.items)
+        self._t = _accel_times(n - 1, 0.8, self.span, 0.6, slow=3, slow_gap=0.9) + [0.0]
+        self._t[-1] = self._t[-2] + 0.4 + self.last_pause
+        self._end = self._t[-1]
+        tail = 1.0 + (read_time(self.note) if self.note else 1.5)
+        self.dur = max(self.dur, self._end + tail)
+        vals = [it["value"] for it in self.items]
+        self._vlo, self._vhi = min(vals), max(vals)
+
+    def _col(self, v):
+        f = (v - self._vlo) / max(1e-9, self._vhi - self._vlo)
+        return mix(RED, GREEN, f)
+
+    def draw(self, d, img, t):
+        a = ease(t / 0.4)
+        text_c(d, 190, self.title, font(50, "Medium"), WHITE, a)
+        img.paste(_base_map(), (0, MAP_TOP - 40))
+        shown = [i for i, t0 in enumerate(self._t) if t >= t0]
+        last = len(self.items) - 1
+        if last in shown:   # the answer's country glows
+            g = 0.55 + 0.25 * math.sin((t - self._end) * 5)
+            for r in _countries().get(self.items[last]["iso"], []):
+                if len(r) >= 3:
+                    d.polygon(r, fill=mix((30, 31, 38), RED, g * ease((t - self._end) / 0.4)), outline=(255, 120, 130))
+        lf = font(30)
+        for i in shown:
+            it = self.items[i]
+            x, y = _proj(it["lon"], it["lat"])
+            p = pop((t - self._t[i]) / 0.35)
+            col = self._col(it["value"])
+            rr = 13 * max(0.0, p)
+            d.ellipse((x - rr, y - rr, x + rr, y + rr), fill=col, outline=WHITE, width=2)
+            ring = (t - self._t[i]) / 0.6
+            if ring < 1:
+                q = 13 + 40 * ring
+                d.ellipse((x - q, y - q, x + q, y + q), outline=mix(BG, col, 1 - ring), width=3)
+            s = f"{it['value']:.0%}"
+            sw = d.textlength(s, font=lf)
+            tx = x - sw - 20 if x > 820 else x + 18
+            d.text((tx, y - 17), s, font=lf, fill=mix(BG, WHITE, ease((t - self._t[i]) / 0.3)))
+        if shown:
+            it = self.items[shown[-1]]
+            d.rounded_rectangle((90, 1350, 990, 1470), radius=22, fill=(24, 24, 30))
+            nf, vf = font(54), font(60)
+            d.text((130, 1378), it["league"], font=nf, fill=WHITE)
+            s = f"{it['value']:.0%}"
+            d.text((950 - d.textlength(s, font=vf), 1372), s, font=vf, fill=self._col(it["value"]))
+        if self.note:
+            text_c(d, 1490, self.note, font(40, "Medium"), CYAN, ease((t - self._end - 0.6) / 0.5))
+
+    def events(self, t0):
+        ev = []
+        n = len(self.items)
+        for i, (it, t) in enumerate(zip(self.items, self._t)):
+            if i == n - 1:
+                ev.append((t0 + t - 0.9, "riser", {"length": 0.9}))
+                ev.append((t0 + t, "bell", {"freq": 880.0}))
+            else:
+                f = (it["value"] - self._vlo) / max(1e-9, self._vhi - self._vlo)
+                ev.append((t0 + t, "clink", {"pitch": f}))
         return ev

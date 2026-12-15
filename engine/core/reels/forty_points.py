@@ -4,7 +4,9 @@ Reel: is 40 points enough to stay up?
 Every complete 20-team, 38-game season in the database. "Relegated" means the bottom three of the
 table rebuilt from results (the same line everywhere, so play-offs and deductions are ignored).
 """
-from core.reels import data, kit
+import numpy as np
+
+from core.reels import clubs, data, kit, shows
 
 NAME = "forty_points"
 TITLE = "Is 40 points enough to stay up?"
@@ -32,17 +34,18 @@ def build() -> dict:
     down, n, w = F["down"], F["n"], F["worst"]
     order = sorted(F["safe"].items(), key=lambda kv: kv[1])
     lo, hi = order[0], order[-1]
+    drop = [down[i] for i in np.random.default_rng(4).permutation(n)]   # same order every build
+    ladder = shows.Ladder(f"All {n} relegated teams, by points", [{"team": r["team"], "pts": r["pts"]} for r in drop],
+                          lambda shown, over: f"{over} of {shown} had 40+", highlight=drop.index(w),
+                          caption=f"{clubs.name(w['team'])}: {w['pts']} points and still down ({w['league']} {w['season']})")
+    ladder.say = f"{F['over40']} teams went down with forty or more."
+    ladder.say_at = ladder._end + 0.4
     scenes = [
         kit.Hook([("40 points", 140, kit.CYAN), ("= safe?", 120, kit.WHITE)],
                  [(f"We checked {F['seasons']} seasons of 38 games.", 52, kit.WHITE),
                   (f"{F['leagues']} European leagues · 2021/22 to 2025/26", 42, kit.GREY)],
                  say="Is forty points enough to stay up?"),
-        kit.Balls(f"All {n} relegated teams. Down with 40 or more:",
-                  lambda shown, bad: f"{bad} of {shown}" if shown < n else f"{F['over40']} of {n}",
-                  [r["pts"] < 40 for r in down],
-                  caption=f"{w['team']}: {w['pts']} points and still down ({w['league']} {w['season']})",
-                  circle=[down.index(w)], good_word="under 40", bad_word="40+ and down",
-                  say=f"{F['over40']} teams went down with forty or more."),
+        ladder,
         kit.Bars("Points the 17th-placed team had", [
             {"label": lg, "frac": v / 50, "value": f"{v:.0f} pts", "good": v < 40} for lg, v in order
         ], note=f"In {lo[0]}, {lo[1]:.0f} was enough. In {hi[0]}, you need {hi[1]:.0f}."),

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from core.reels import kit
+from core.reels import kit, shows
 
 NAME = "nba_what_wins"
 TITLE = "What wins NBA games?"
@@ -59,17 +59,18 @@ def build() -> dict:
     taken = st["FG3A"]
     order = sorted(F["stats"], key=lambda s: -s["win"])
     a, b = F["seasons"]
+    dial = shows.Gauge("How often the team with... won",
+                       [{"label": s["label"], "value": s["win"]} for s in reversed(order)],
+                       note=f"3s per game: {F['threes_first']:.0f} in {a}, {F['threes_last']:.0f} now. "
+                            f"Taking more? A coin flip.")
+    dial.say = f"{order[0]['label']}. They win {order[0]['win']:.0%} of the time."
+    dial.say_at = dial._s[-1] + 1.0
     scenes = [
         kit.Hook([("What wins", 120, kit.WHITE), ("NBA games?", 130, kit.CYAN)],
                  [(f"We checked {F['games']:,} games.", 52, kit.WHITE),
                   (f"Every regular season · {a} to {b}", 42, kit.GREY)],
                  say="What actually wins NBA games?"),
-        kit.Bars("How often the team with... won", [
-            {"label": s["label"], "frac": s["win"], "value": f"{s['win']:.0%}", "good": s["win"] >= 0.6}
-            for s in reversed(order)
-        ], note=(f"3s per game: {F['threes_first']:.0f} in {a}, {F['threes_last']:.0f} now. "
-                 f"Taking more? A coin flip."), last_pause=1.0,
-            say=f"{order[0]['label']}. They win {order[0]['win']:.0%} of the time.", say_at=4.1),
+        dial,
         kit.End([("What does your team", 60, kit.WHITE), ("need most?", 110, kit.CYAN)],
                 cta="Comment team + stat", say="So what does your team need most?"),
     ]

@@ -6,11 +6,18 @@ won, over every finished match 2021/22 to 2025/26. Lower = harder to predict.
 """
 import numpy as np
 
-from core.reels import data, kit
+from core.reels import data, kit, shows
 
 NAME = "unpredictable"
 TITLE = "Europe's most unpredictable league?"
 STARS = ["Premier League", "LaLiga", "Serie A", "Bundesliga", "Ligue 1"]
+GEO = {  # where each league sits on the map: (country code, lat, lon of a city in it)
+    "Premier League": ("GBR", 51.5, -0.1), "Championship": ("GBR", 52.9, -2.2), "Scottish Prem": ("GBR", 55.9, -4.3),
+    "LaLiga": ("ESP", 40.4, -3.7), "Segunda": ("ESP", 41.7, -0.9), "Serie A": ("ITA", 41.9, 12.5),
+    "Serie B": ("ITA", 44.5, 11.3), "Bundesliga": ("DEU", 48.1, 11.6), "2. Bundesliga": ("DEU", 53.6, 10.0),
+    "Ligue 1": ("FRA", 48.9, 2.35), "Ligue 2": ("FRA", 45.8, 4.8), "Eredivisie": ("NLD", 52.4, 4.9),
+    "Liga Portugal": ("PRT", 38.7, -9.1), "Süper Lig": ("TUR", 41.0, 28.9), "Austria": ("AUT", 48.2, 16.4),
+    "Belgium": ("BEL", 50.85, 4.35), "Switzerland": ("CHE", 46.95, 7.45)}
 
 
 def compute() -> dict:
@@ -32,19 +39,19 @@ def build() -> dict:
     rows, most, least = F["rows"], F["most"], F["least"]
     by = {r["league"]: r for r in rows}
     stars = sorted((by[s] for s in STARS if s in by), key=lambda r: r["fav"])
-    big3 = [by[s] for s in ("Premier League", "LaLiga", "Serie A") if s in by]
-    show = [most] + big3 + [least]   # five rows: more crowd the labels
-    show = sorted({r["league"]: r for r in show}.values(), key=lambda r: r["fav"])
+    reveal = [r for r in reversed(rows) if r["league"] in GEO]          # most predictable first, answer last
+    europe = shows.MapReveal("How often the bookies' favourite wins", [
+        {"league": r["league"], "iso": GEO[r["league"]][0], "lat": GEO[r["league"]][1], "lon": GEO[r["league"]][2],
+         "value": r["fav"]} for r in reveal],
+        note=f"In {sum(r['fav'] < 0.5 for r in rows)} of {len(rows)} leagues, the favourite wins less than half.")
+    europe.say = f"{most['league']}. The favourite wins only {most['fav']:.0%}."
+    europe.say_at = europe._end + 0.4
     scenes = [
         kit.Hook([("Europe's most", 100, kit.WHITE), ("unpredictable league?", 92, kit.CYAN)],
                  [(f"How often the favourite wins: {F['leagues']} leagues.", 48, kit.WHITE),
                   (f"{F['n']:,} matches · 2021/22 to 2025/26", 42, kit.GREY)],
                  say="Which league in Europe is the hardest to predict?"),
-        kit.Bars("How often the bookies' favourite wins", [
-            {"label": r["league"], "frac": r["fav"] / 0.65, "value": f"{r['fav']:.0%}",
-             "good": r is not most} for r in reversed(show)
-        ], note=f"In {most['league']}, the favourite wins less than half its games.", last_pause=1.0,
-            say=f"{most['league']}. The favourite wins only {most['fav']:.0%}.", say_at=4.1),
+        europe,
         kit.End([("Which league", 70, kit.WHITE), ("feels most chaotic?", 90, kit.CYAN)],
                 cta="Comment the league", say="Which league feels the most chaotic to you?"),
     ]
