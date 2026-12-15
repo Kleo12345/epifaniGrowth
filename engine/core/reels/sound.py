@@ -38,7 +38,11 @@ def _add(buf: np.ndarray, start: float, sig: np.ndarray, gain: float = 1.0) -> N
 
 
 def _lowpass(x: np.ndarray, k: int) -> np.ndarray:
-    return np.convolve(x, np.ones(max(1, k)) / max(1, k), mode="same")
+    k = max(1, k)
+    if k <= 64:
+        return np.convolve(x, np.ones(k) / k, mode="same")
+    c = np.cumsum(np.concatenate([np.zeros(k // 2 + 1), x, np.zeros(k)]))   # moving average, any k
+    return (c[k:k + len(x)] - c[:len(x)]) / k
 
 
 # ----------------------------------------------------------------------------- instruments
@@ -110,8 +114,78 @@ def bell(freq: float = 880.0) -> np.ndarray:
     return sum(a * np.sin(2 * np.pi * freq * r * t) for r, a in parts) * np.exp(-t * 3.5) / 1.8
 
 
+def _band(x: np.ndarray, lo_k: int, hi_k: int) -> np.ndarray:
+    """Rough band-pass: keep what a short average keeps, minus what a long one keeps."""
+    return _lowpass(x, lo_k) - _lowpass(x, hi_k)
+
+
+def flap(pitch: float = 0.5) -> np.ndarray:
+    """One split-flap card falling: a dry plastic click."""
+    t = _t(int(0.03 * SR))
+    n = _rng().standard_normal(len(t))
+    click = (n - _lowpass(n, 3)) * np.exp(-t * 260)
+    tone = np.sin(2 * np.pi * (1600 + 900 * pitch) * t) * np.exp(-t * 300)
+    return click * 0.9 + tone * 0.5
+
+
+def stamp() -> np.ndarray:
+    """A rubber stamp hitting paper on a desk: low knock plus a short paper slap."""
+    t = _t(int(0.22 * SR))
+    f = 70 + 90 * np.exp(-t * 50)
+    knock = np.sin(2 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 30)
+    n = _rng().standard_normal(len(t))
+    slap = _band(n, 2, 18) * np.exp(-t * 90) * 1.6
+    return knock + slap
+
+
+def paper(length: float = 0.18) -> np.ndarray:
+    """A slip sliding onto the pile."""
+    n = _rng().standard_normal(int(length * SR))
+    t = _t(len(n))
+    return (n - _lowpass(n, 5)) * np.sin(np.pi * t / length) ** 2 * 0.8
+
+
+def peg(pitch: float = 0.5) -> np.ndarray:
+    """A ball tapping a peg."""
+    t = _t(int(0.05 * SR))
+    f = 1900 + 1500 * pitch
+    return (np.sin(2 * np.pi * f * t) + 0.3 * np.sin(2 * np.pi * f * 2.7 * t)) * np.exp(-t * 110)
+
+
+def clink(pitch: float = 0.5) -> np.ndarray:
+    """A ball landing in a bin: a short metallic ring."""
+    t = _t(int(0.35 * SR))
+    f0 = 1300 + 700 * pitch
+    parts = [(1, 1.0), (1.59, 0.6), (2.41, 0.35), (3.9, 0.2)]
+    return sum(a * np.sin(2 * np.pi * f0 * r * t) for r, a in parts) * np.exp(-t * 14) / 2.2
+
+
+def crowd(length: float = 3.0, swell: float = 1.0) -> np.ndarray:
+    """Stadium crowd: band-passed noise with a slow murmur; swell=1 rises to a roar at the end."""
+    rng = _rng()
+    n = rng.standard_normal(int(length * SR))
+    t = _t(len(n))
+    body = _band(n, 10, 120)
+    slow = _lowpass(rng.standard_normal(len(n)), 4000)
+    murmur = 1 + 0.3 * slow / max(1e-9, float(np.abs(slow).max()))
+    env = np.minimum(1, t / 0.4) * np.minimum(1, (length - t) / 0.6)
+    env *= (1 - swell) + swell * (0.35 + 0.65 * (t / length) ** 1.5)
+    return body * murmur * env * 2.2
+
+
+def whistle(length: float = 0.45) -> np.ndarray:
+    """Referee's pea whistle: a bright tone with the pea's fast trill."""
+    t = _t(int(length * SR))
+    trill = 1 + 0.35 * np.sin(2 * np.pi * 34 * t)
+    f = 2950 * (1 + 0.012 * np.sin(2 * np.pi * 34 * t))
+    ph = 2 * np.pi * np.cumsum(f) / SR
+    env = np.minimum(1, t / 0.02) * np.minimum(1, (length - t) / 0.05)
+    return (np.sin(ph) + 0.25 * np.sin(2 * ph)) * trill * env * 0.6
+
+
 SFX = {"pop": (pop, 0.35), "thud": (thud, 0.45), "whoosh": (whoosh, 0.25), "riser": (riser, 0.22),
-       "bell": (bell, 0.32)}
+       "bell": (bell, 0.32), "flap": (flap, 0.30), "stamp": (stamp, 0.55), "paper": (paper, 0.22),
+       "peg": (peg, 0.12), "clink": (clink, 0.22), "crowd": (crowd, 0.30), "whistle": (whistle, 0.28)}
 
 
 # ----------------------------------------------------------------------------- mix

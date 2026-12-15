@@ -5,7 +5,7 @@ Every complete season of 17 European leagues: was the champion (top of the table
 results) the league's best attack (most goals scored), its best defence (fewest conceded), both,
 or neither? Ties for most/fewest count for every team on that number.
 """
-from core.reels import data, kit
+from core.reels import data, kit, shows
 
 NAME = "attack_defence"
 TITLE = "Attack or defence: which wins titles?"
@@ -32,24 +32,19 @@ def build() -> dict:
     rows, n = F["rows"], F["n"]
     att, dfn = F["attack"], F["defence"]
     win_att = att >= dfn
+    order = {lg: i for i, lg in enumerate(data.NAMES[f] for f in data.EUROPE)}
+    items = [{"team": r["team"], "label": f"{r['league']} {r['season']}", "l": r["attack"], "r": r["defence"]}
+             for r in sorted(rows, key=lambda r: (r["season"], order.get(r["league"], 99)))]
+    tug = shows.Tug("Every champion. Did it have the best...", ("Attack", kit.CYAN), ("Defence", shows.AMBER),
+                    items, caption=f"Both: {F['both']}.  Neither: {F['neither']}.")
+    tug.say = ("Attack wins titles." if win_att else "Defence wins titles.")
+    tug.say_at = tug._end + 0.9
     scenes = [
         kit.Hook([("Attack wins games.", 92, kit.WHITE), ("Defence wins titles?", 92, kit.CYAN)],
                  [(f"We checked {n} title races.", 52, kit.WHITE),
                   (f"{F['leagues']} European leagues · 2021/22 to 2025/26", 42, kit.GREY)],
                  say="Attack wins games. But does defence win titles?"),
-        kit.Balls("Every champion. Did it have the league's best attack?",
-                  lambda shown, bad: f"{shown - bad} of {shown}", [r["attack"] for r in rows],
-                  good_word="best attack", bad_word="no", counter_color=kit.GREEN),
-        kit.Bars("Champions who had...", [
-            {"label": "Neither", "frac": F["neither"] / n, "value": kit.pct(F["neither"], n),
-             "sub": f"{F['neither']} of {n}", "good": False},
-            {"label": "Both", "frac": F["both"] / n, "value": kit.pct(F["both"], n),
-             "sub": f"{F['both']} of {n}", "good": False},
-            {"label": "The best " + ("defence" if win_att else "attack"), "frac": min(att, dfn) / n,
-             "value": kit.pct(min(att, dfn), n), "sub": f"{min(att, dfn)} of {n}", "good": False},
-            {"label": "The best " + ("attack" if win_att else "defence"), "frac": max(att, dfn) / n,
-             "value": kit.pct(max(att, dfn), n), "sub": f"{max(att, dfn)} of {n}", "good": True},
-        ], last_pause=1.0, say=("Attack wins titles." if win_att else "Defence wins titles."), say_at=3.55),
+        tug,
         kit.End([("Your team needs one thing.", 56, kit.WHITE), ("Attack or defence?", 100, kit.CYAN)],
                 cta="Comment A or D", say="Your team can only fix one. Attack, or defence?"),
     ]

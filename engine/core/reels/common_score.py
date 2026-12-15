@@ -6,7 +6,7 @@ home-away. The options are the four most common results.
 """
 import pandas as pd
 
-from core.reels import data, kit
+from core.reels import data, kit, shows
 
 NAME = "common_score"
 TITLE = "The most common score in football?"
@@ -17,7 +17,7 @@ def compute() -> dict:
     for folder in data.EUROPE:
         d = data.load(folder)
         ms.append(d[d.Season <= 2025])
-    m = pd.concat(ms)
+    m = pd.concat(ms).sort_values("Date", kind="stable").reset_index(drop=True)
     sc = (m.HG.astype(int).astype(str) + "-" + m.AG.astype(int).astype(str)).value_counts()
     n = int(sc.sum())
     top = [{"score": s, "n": int(c), "share": c / n} for s, c in sc.head(6).items()]
@@ -26,7 +26,16 @@ def compute() -> dict:
     options = [{"score": s, "n": int(sc[s]), "share": sc[s] / n} for s in names]
     nil = int(sc.get("0-0", 0))
     big = int(((m.HG + m.AG) >= 7).sum())
-    return {"n": n, "top": top, "options": options, "nil": nil, "nil_share": nil / n, "seven_plus": big, "leagues": len(data.EUROPE)}
+    # the race: counts of the final top 6, cumulative in date order, from the 400th match on
+    labels = [r["score"] for r in top]
+    ss = (m.HG.astype(int).astype(str) + "-" + m.AG.astype(int).astype(str))
+    hits = {lab: (ss == lab).cumsum().to_numpy() for lab in labels}
+    marks = [int(x) for x in pd.Series(range(90)).map(lambda k: 400 + (n - 400) * k / 89).round()]
+    curves = [[int(hits[lab][i - 1]) for lab in labels] for i in marks]
+    step = max(1, n // 70)
+    board = [(m.Home[i], m.Away[i], ss[i]) for i in range(0, n, step)][:70]
+    race = {"labels": labels, "curves": curves, "totals": marks, "board": board}
+    return {"n": n, "top": top, "race": race, "options": options, "nil": nil, "nil_share": nil / n, "seven_plus": big, "leagues": len(data.EUROPE)}
 
 
 def build() -> dict:
@@ -34,16 +43,17 @@ def build() -> dict:
     n, top = F["n"], F["top"]
     first = top[0]
     every_nil = round(1 / F["nil_share"])
+    R = F["race"]
+    race = shows.ScoreRace("Every final score, counted in date order", R["labels"], R["curves"], R["totals"],
+                           R["board"], note=f"0-0? Only 1 game in {every_nil}.")
+    race.say = f"{first['score'].replace('-', ' ')}. One game in {round(1 / first['share'])}."
+    race.say_at = race._end + 0.4
     scenes = [
         kit.Hook([("The most common", 100, kit.WHITE), ("score in football?", 100, kit.CYAN)],
                  [(f"We counted {n:,} matches.", 52, kit.WHITE),
                   (f"{F['leagues']} European leagues · 2021/22 to 2025/26", 42, kit.GREY)],
                  say="What's the most common score in football?"),
-        kit.Bars("Every final score, counted (home-away)", [
-            {"label": r["score"], "frac": r["share"] / first["share"], "value": f"{r['share']:.1%}",
-             "sub": f"{r['n']:,} matches", "good": r is first} for r in reversed(top[:5])
-        ], note=f"0-0? Only 1 game in {every_nil}.", last_pause=1.0,
-            say=f"{first['score'].replace('-', ' ')}. One game in {round(1 / first['share'])}.", say_at=4.1),
+        race,
         kit.End([("Your team's most", 60, kit.WHITE), ("common score?", 100, kit.CYAN)],
                 cta="Comment your guess", say="Now guess your team's most common score."),
     ]

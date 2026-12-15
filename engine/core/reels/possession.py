@@ -7,7 +7,7 @@ figure for both sides (not all leagues and seasons have one) and where one side 
 import numpy as np
 import pandas as pd
 
-from core.reels import data, kit
+from core.reels import data, kit, shows
 
 NAME = "possession"
 TITLE = "More possession = more wins?"
@@ -34,7 +34,8 @@ def compute() -> dict:
     bl = np.where(bh, m.HG[big] < m.AG[big], m.AG[big] < m.HG[big])
     n = len(m)
     rng = np.random.default_rng(5)   # the same 100 matches every build
-    sample = [bool(x) for x in rng.choice(won, size=min(100, n), replace=False)]
+    res = np.where(won, 0, np.where(lost, 2, 1))          # 0 won, 1 drew, 2 lost (the side with more ball)
+    sample = [int(x) for x in rng.choice(res, size=min(100, n), replace=False)]
     return {"sample": sample, "n": n, "won": int(won.sum()), "lost": int(lost.sum()), "drew": int(n - won.sum() - lost.sum()),
             "big_n": int(big.sum()), "big_won": int(bw.sum()), "big_lost": int(bl.sum()),
             "leagues": m.league.nunique()}
@@ -45,20 +46,17 @@ def build() -> dict:
     n, won, lost, drew = F["n"], F["won"], F["lost"], F["drew"]
     bn = F["big_n"]
     w = won / n
+    plinko = shows.Plinko("100 random matches. The team with more of the ball...", F["sample"],
+                          [("Won", kit.GREEN), ("Drew", kit.GREY), ("Lost", kit.RED)],
+                          caption=f"All {n:,} matches: won {kit.pct(won, n)}, lost {kit.pct(lost, n)}.")
+    plinko.say = f"It won only {w:.0%}. It lost {lost / n:.0%}. A coin flip."
+    plinko.say_at = plinko._end + 0.4
     scenes = [
         kit.Hook([("More possession", 104, kit.WHITE), ("= more wins?", 120, kit.CYAN)],
                  [(f"We checked {n:,} matches.", 52, kit.WHITE),
                   (f"{F['leagues']} European leagues · 2021/22 to 2025/26", 42, kit.GREY)],
                  say="Does more possession win you more matches?"),
-        kit.Balls("100 random matches. The team with more of the ball won:",
-                  lambda shown, bad: f"{shown - bad} of {shown}", F["sample"],
-                  good_word="won", bad_word="drew or lost", counter_color=kit.GREEN),
-        kit.Bars("All the matches. The team with more of the ball...", [
-            {"label": "Drew", "frac": drew / n, "value": kit.pct(drew, n), "sub": f"{drew:,}", "good": False},
-            {"label": "Lost", "frac": lost / n, "value": kit.pct(lost, n), "sub": f"{lost:,}", "good": False},
-            {"label": "Won", "frac": won / n, "value": kit.pct(won, n), "sub": f"{won:,} matches", "good": True},
-        ], note=f"Even with {BIG}%+ of the ball: won {kit.pct(F['big_won'], bn)}, lost {kit.pct(F['big_lost'], bn)}.",
-            last_pause=1.0, say=f"It won only {w:.0%}. It lost {lost / n:.0%}. A coin flip.", say_at=3.0),
+        plinko,
         kit.End([("Keep the ball", 70, kit.WHITE), ("or hit on the break?", 90, kit.CYAN)],
                 cta="Comment ball or break", say="So, keep the ball, or hit them on the break?"),
     ]

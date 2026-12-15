@@ -7,7 +7,7 @@ league files. The favourite is the side with the shorter price.
 import numpy as np
 import pandas as pd
 
-from core.reels import data, kit
+from core.reels import data, kit, shows
 
 NAME = "sure_thing"
 TITLE = "Odds under 1.20 = sure thing?"
@@ -36,7 +36,20 @@ def compute() -> dict:
     sh = [{"fav": SHOW.get(r.fav, r.fav), "dog": SHOW.get(r.dog, r.dog), "odds": float(r.fav_odds),
            "score": f"{int(r.HG)}-{int(r.AG)}", "home": SHOW.get(r.Home, r.Home), "away": SHOW.get(r.Away, r.Away),
            "season": data.season_label(int(r.Season)), "league": r.league} for r in shocks.itertuples()]
-    return {"n": n, "won": won, "lost": lost, "draw": n - won - lost,
+    # 30 real slips, with draws and losses in the same share as all of them
+    rng = np.random.default_rng(3)
+    k_bad = round(30 * (n - won) / n)
+    k_lost = round(30 * lost / n)
+    pick = pd.concat([s[s.won].sample(30 - k_bad, random_state=1), s[s.lost].sample(k_lost, random_state=2),
+                      s[~s.won & ~s.lost].sample(k_bad - k_lost, random_state=3)])
+    slips = [{"home": r.Home, "away": r.Away, "odds": float(r.fav_odds), "score": f"{int(r.HG)}-{int(r.AG)}",
+              "res": "W" if r.won else ("L" if r.lost else "D"),
+              "meta": f"{r.league} · {data.season_label(int(r.Season))}"} for r in pick.itertuples()]
+    order = list(rng.permutation(len(slips)))
+    first_loss = next(i for i, j in enumerate(order) if slips[j]["res"] == "L")
+    order.insert(1, order.pop(first_loss))     # one of the first three, readable slips is a loss
+    slips = [slips[j] for j in order]
+    return {"n": n, "won": won, "lost": lost, "draw": n - won - lost, "slips": slips,
             "implied": float((1 / s.fav_odds).mean()), "shocks": sh, "leagues": m.league.nunique()}
 
 
@@ -45,19 +58,18 @@ def build() -> dict:
     n, won, lost, draw = F["n"], F["won"], F["lost"], F["draw"]
     per100_bad = round(100 * (n - won) / n)
     per100_lost = round(100 * lost / n)
-    items = [True] * (100 - per100_bad) + [False] * per100_bad
-    np.random.default_rng(3).shuffle(items)   # misses spread through the grid, same every build
     s0 = F["shocks"][0]
+    slips = shows.Slips("Real bets on the favourite under 1.20:", F["slips"],
+                        lambda shown, bad: f"{bad} of {shown} didn't win",
+                        caption=f"All {n}: {per100_bad} in 100 didn't win.")
+    slips.say = f"{per100_bad} in a hundred don't win. {per100_lost} lose outright."
+    slips.say_at = slips._end + 0.8
     scenes = [
         kit.Hook([("Odds under 1.20", 110, kit.CYAN), ("= sure thing?", 110, kit.WHITE)],
                  [(f"We checked {n} of them.", 52, kit.WHITE),
                   (f"{F['leagues']} European leagues · 2021/22 to 2025/26", 42, kit.GREY)],
                  say="Odds under one twenty. Is it a sure thing?"),
-        kit.Balls("Every 100 'sure things':",
-                  lambda shown, bad: f"{bad} didn't win", items,
-                  caption=f"{per100_lost} lost outright. {per100_bad - per100_lost} were draws.",
-                  good_word="won", bad_word="draw or loss", fill_secs=4.5,
-                  say=f"{per100_bad} in a hundred don't win. {per100_lost} lose outright.", say_at=5.4),
+        slips,
         kit.Bars("The biggest shocks", [
             {"label": f"{r['home']} {r['score']} {r['away']}", "frac": 1 / r["odds"],
              "value": f"{r['odds']:.2f}", "sub": f"{r['fav']} lost · {r['season']}", "good": False}
