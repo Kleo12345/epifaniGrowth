@@ -198,16 +198,30 @@ class _TunnelShare:
             self.timer.start()
         # A fresh tunnel name takes a few seconds to resolve; check it from outside
         # before Instagram tries, or Meta caches the failure.
+        # The check must NOT use this machine's resolver: asking it before the name exists
+        # makes it cache "no such name" for minutes (seen 2026-12-16 on the GCP server, three
+        # failed posts), while public DNS has the name within ~5 s. So look the name up over
+        # Cloudflare's DNS-over-HTTPS and fetch the file from that IP (curl --resolve).
+        host = url.split("/")[2]
         last = ""
         for _ in range(30):
-            try:
-                r = requests.head(url, timeout=15)
-                if r.status_code == 200:
-                    return url
-                last = str(r.status_code)
-            except requests.RequestException as e:
-                last = type(e).__name__
             time.sleep(3)
+            try:
+                ans = requests.get("https://1.1.1.1/dns-query", params={"name": host, "type": "A"},
+                                   headers={"accept": "application/dns-json"}, timeout=10).json()
+                ips = [a["data"] for a in ans.get("Answer", []) if a.get("type") == 1]
+                if not ips:
+                    last = "name not published yet"
+                    continue
+                code = subprocess.run(
+                    ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "-I", "-m", "15",
+                     "--resolve", f"{host}:443:{ips[0]}", url],
+                    capture_output=True, text=True, timeout=20).stdout.strip()
+                if code == "200":
+                    return url
+                last = f"HTTP {code or 'no answer'}"
+            except (requests.RequestException, ValueError, subprocess.SubprocessError) as e:
+                last = type(e).__name__
         raise RuntimeError(f"tunnel URL not reachable ({last})")
 
 
