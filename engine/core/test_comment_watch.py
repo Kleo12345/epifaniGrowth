@@ -15,6 +15,7 @@ def test_comment_alerts(tmp_path, monkeypatch):
     monkeypatch.setattr(cw, "STATE", tmp_path / "state.json")
     ig = [{"id": "c1", "username": "old_fan", "text": "first!", "timestamp": "2026-12-14T10:00:00+0000"}]
     monkeypatch.setattr(cw, "_ig_comments", lambda mid: list(ig))
+    monkeypatch.setattr(cw, "_yt_comments", lambda vid: (_ for _ in ()).throw(RuntimeError("403 insufficient scopes")))
     out = []
 
     # first run: only records what's there
@@ -42,3 +43,18 @@ def test_comment_alerts(tmp_path, monkeypatch):
     # a deleted comment then a new one: alert again
     cw.check(_snap(tt=2, ig=2, yt=1), send=out.append)
     assert len(cw.check(_snap(tt=3, ig=2, yt=1), send=out.append)) == 1
+
+
+def test_youtube_text_after_new_login(tmp_path, monkeypatch):
+    """Before the read permission: count only. After it: the text, but never the old comments we missed."""
+    monkeypatch.setattr(cw, "STATE", tmp_path / "state.json")
+    monkeypatch.setattr(cw, "_ig_comments", lambda mid: [])
+    monkeypatch.setattr(cw, "_yt_comments", lambda vid: (_ for _ in ()).throw(RuntimeError("403")))
+    out = []
+    cw.check(_snap(yt=2), send=out.append)                       # first run, no permission yet
+    yt = [{"id": "a", "username": "old1", "text": "old", "timestamp": "2026-12-01"},
+          {"id": "b", "username": "old2", "text": "older", "timestamp": "2026-12-02"},
+          {"id": "c", "username": "marco", "text": "nba next?", "timestamp": "2026-12-16"}]
+    monkeypatch.setattr(cw, "_yt_comments", lambda vid: list(yt))   # new login done
+    sent = cw.check(_snap(yt=3), send=out.append)
+    assert len(sent) == 1 and "@marco: nba next?" in sent[0] and "old1" not in sent[0]

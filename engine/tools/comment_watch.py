@@ -6,11 +6,13 @@ Runs in the journey daemon's 30-minute social job, on the snapshot that job alre
 (tools/push_social.snapshot), so it costs no extra calls except fetching the new comments themselves.
 
   Instagram  the comment itself: who wrote it and what (Graph API /{media}/comments, replies included)
-  YouTube    the count only: our login may upload but not read comments, so the alert links the video
+  YouTube    the comment itself (commentThreads, replies included) once the login has the youtube.force-ssl
+             permission (get_youtube_tokens.py asks for it); before that, the count and a link
   TikTok     the count only: TikTok's API gives no comment text to apps like ours
 
 The first run only records what is already there, so old comments don't arrive as a flood.
-State: assets/output/comment_watch.json  {"counts": {"platform:post_id": n}, "ig_seen": [comment ids]}
+State: assets/output/comment_watch.json  {"counts": {"platform:post_id": n}, "seen": [comment ids]}
+(older files call the list "ig_seen"; it is read and rewritten as "seen")
 
 Run by hand (from engine/):  python -m tools.comment_watch     # check now and alert
 """
@@ -26,10 +28,11 @@ sys.path.insert(0, str(ENG))
 
 from core import telegram_bot as tg
 from publishers import upload_post_publisher as ig_tiktok
+from publishers import youtube_publisher
 
 STATE = ENG / "assets" / "output" / "comment_watch.json"
 NAMES = {"instagram": "Instagram", "youtube": "YouTube", "tiktok": "TikTok"}
-WHY_NO_TEXT = {"youtube": "Open it to read and reply:",
+WHY_NO_TEXT = {"youtube": "Open it to read and reply:",     # used only if reading YouTube comments fails
                "tiktok": "TikTok doesn't share the text. Open it to read and reply:"}
 
 
@@ -64,6 +67,43 @@ def _ig_comments(media_id: str) -> list[dict]:
     return sorted(out, key=lambda c: c.get("timestamp", ""))
 
 
+def _yt_comments(video_id: str) -> list[dict]:
+    """Every comment and reply on one YouTube video, in the Instagram shape, oldest first.
+    Needs the youtube.force-ssl permission; without it YouTube answers 403 and this raises."""
+    h = {"Authorization": f"Bearer {youtube_publisher._get_access_token()}"}
+    out, token = [], None
+
+    def row(c):
+        sn = c["snippet"]
+        return {"id": c["id"], "username": sn.get("authorDisplayName", "?").lstrip("@"),
+                "text": sn.get("textDisplay", ""), "timestamp": sn.get("publishedAt", "")}
+    while True:
+        d = requests.get("https://www.googleapis.com/youtube/v3/commentThreads", headers=h, timeout=20,
+                         params={"part": "snippet,replies", "videoId": video_id, "maxResults": 100,
+                                 "textFormat": "plainText", **({"pageToken": token} if token else {})}).json()
+        if "error" in d:
+            raise RuntimeError(d["error"].get("message", d["error"]))
+        for t in d.get("items", []):
+            out.append(row(t["snippet"]["topLevelComment"]))
+            out += [row(r) for r in t.get("replies", {}).get("comments", [])]
+        token = d.get("nextPageToken")
+        if not token:
+            break
+    return sorted(out, key=lambda c: c.get("timestamp", ""))
+
+
+def _fetch(platform: str, post_id: str) -> list[dict] | None:
+    """The post's comments, or None when the platform gives no text (TikTok) or the call failed."""
+    f = {"instagram": _ig_comments, "youtube": _yt_comments}.get(platform)   # looked up now, so tests can swap them
+    if f is None:
+        return None
+    try:
+        return f(post_id)
+    except Exception as e:
+        print(f"  ⚠ {platform} comments for {post_id}: {e}")
+        return None
+
+
 def _message(post: dict, new: int, comments: list[dict]) -> str:
     p = post["platform"]
     head = f"💬 New comment{'s' if new > 1 else ''} on {NAMES.get(p, p)}"
@@ -80,8 +120,9 @@ def check(snap: dict, send=tg.send_message) -> list[str]:
     """Alert on comments that arrived since the last check. Returns the messages sent."""
     state = _load()
     first = state is None
-    state = state or {"counts": {}, "ig_seen": []}
-    counts, seen = state["counts"], set(state["ig_seen"])
+    state = state or {"counts": {}, "seen": []}
+    counts = state["counts"]
+    seen = set(state.pop("ig_seen", [])) | set(state.get("seen", []))
     sent = []
     for post in snap.get("posts", []):
         p, key = post["platform"], f"{post['platform']}:{post['id']}"
@@ -89,21 +130,15 @@ def check(snap: dict, send=tg.send_message) -> list[str]:
         old = counts.get(key, n if first else 0)
         if first:
             counts[key] = n
-            if p == "instagram" and n:     # remember what's there, say nothing
-                try:
-                    seen.update(c["id"] for c in _ig_comments(post["id"]))
-                except Exception as e:
-                    print(f"  ⚠ instagram comments for {post['id']}: {e}")
+            if n:                          # remember what's there, say nothing
+                seen.update(c["id"] for c in _fetch(p, post["id"]) or [])
             continue
         if n <= old:
             counts[key] = n if n < old else old    # deleted comments lower the bar again
             continue
-        fresh = []
-        if p == "instagram":
-            try:
-                fresh = [c for c in _ig_comments(post["id"]) if c["id"] not in seen]
-            except Exception as e:
-                print(f"  ⚠ instagram comments for {post['id']}: {e}")
+        # newest unseen ones, at most as many as the count rose (older comments we never recorded,
+        # e.g. YouTube ones from before the read permission, are not news)
+        fresh = [c for c in _fetch(p, post["id"]) or [] if c["id"] not in seen][-(n - old):]
         msg = _message(post, n - old, fresh)
         try:
             send(msg)
@@ -113,7 +148,7 @@ def check(snap: dict, send=tg.send_message) -> list[str]:
         sent.append(msg)
         seen.update(c["id"] for c in fresh)
         counts[key] = n
-    state["ig_seen"] = sorted(seen)
+    state["seen"] = sorted(seen)
     _save(state)
     return sent
 

@@ -15,7 +15,9 @@ load_dotenv()
 PORT = 8080
 REDIRECT_URI = f"http://localhost:{PORT}"
 SCOPES = ["https://www.googleapis.com/auth/youtube.upload",
-          "https://www.googleapis.com/auth/youtube.readonly"]  # readonly: nightly metrics
+          "https://www.googleapis.com/auth/youtube.readonly",   # readonly: nightly metrics
+          "https://www.googleapis.com/auth/youtube.force-ssl"]  # force-ssl: read comments (tools/comment_watch)
+ENV = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
 
 authorization_code = None
 
@@ -98,13 +100,26 @@ def get_tokens(client_id, client_secret):
     refresh_token = tokens.get("refresh_token")
     access_token = tokens.get("access_token")
 
+    if not refresh_token:
+        print("Google sent no refresh token. Remove the app's access at myaccount.google.com/permissions and run again.")
+        sys.exit(1)
+    granted = tokens.get("scope", "")
+    missing = [s for s in SCOPES if s not in granted]
+
+    # write the new token into .env in place (never printed, so it stays out of the terminal history)
+    lines = open(ENV).read().splitlines() if os.path.exists(ENV) else []
+    new = {"YOUTUBE_CLIENT_ID": client_id, "YOUTUBE_CLIENT_SECRET": client_secret,
+           "YOUTUBE_REFRESH_TOKEN": refresh_token}
+    out = [f"{l.split('=', 1)[0]}={new.pop(l.split('=', 1)[0])}" if l.split("=", 1)[0] in new else l for l in lines]
+    out += [f"{k}={v}" for k, v in new.items()]
+    with open(ENV, "w") as f:
+        f.write("\n".join(out) + "\n")
+
     print("\n======================================================================")
-    print("✓ SUCCESS! Paste the following lines into your .env file:")
+    print(f"✓ SUCCESS! New YouTube token saved in {ENV}")
+    if missing:
+        print("  ⚠ Not every permission was ticked: " + ", ".join(m.rsplit("/", 1)[1] for m in missing))
     print("======================================================================\n")
-    print(f"YOUTUBE_CLIENT_ID={client_id}")
-    print(f"YOUTUBE_CLIENT_SECRET={client_secret}")
-    print(f"YOUTUBE_REFRESH_TOKEN={refresh_token}")
-    print("\n======================================================================\n")
 
 
 if __name__ == "__main__":
