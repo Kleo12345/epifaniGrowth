@@ -7,6 +7,7 @@ table rebuilt from results (the same line everywhere, so play-offs and deduction
 import numpy as np
 
 from core.reels import clubs, data, kit, shows
+from core.reels.lang import T, league as L, n as N, share as P
 
 NAME = "forty_points"
 TITLE = "Is 40 points enough to stay up?"
@@ -35,34 +36,41 @@ def build() -> dict:
     order = sorted(F["safe"].items(), key=lambda kv: kv[1])
     lo, hi = order[0], order[-1]
     drop = [down[i] for i in np.random.default_rng(4).permutation(n)]   # same order every build
-    ladder = shows.Ladder(f"All {n} relegated teams, by points", [{"team": r["team"], "pts": r["pts"]} for r in drop],
-                          lambda shown, over: f"{over} of {shown} had 40+", highlight=drop.index(w),
-                          caption=f"{clubs.name(w['team'])}: {w['pts']} points and still down ({w['league']} {w['season']})")
-    ladder.say = f"{F['over40']} teams went down with forty or more."
+    wl = f"{L(w['league'])} {w['season']}"
+    ladder = shows.Ladder(T("All {n} relegated teams, by points", n=n),
+                          [{"team": r["team"], "pts": r["pts"]} for r in drop],
+                          lambda shown, over: T("{over} of {shown} had 40+", over=over, shown=shown),
+                          highlight=drop.index(w),
+                          caption=T("{team}: {pts} points and still down ({lg})", team=clubs.name(w["team"]),
+                                    pts=w["pts"], lg=wl))
+    ladder.say = T("{k} teams went down with forty or more.", k=F["over40"])
     ladder.say_at = ladder._end + 0.4
     scenes = [
-        kit.Hook([("40 points", 140, kit.CYAN), ("= safe?", 120, kit.WHITE)],
-                 [(f"We checked {F['seasons']} seasons of 38 games.", 52, kit.WHITE),
-                  (f"{F['leagues']} European leagues · 2021/22 to 2025/26", 42, kit.GREY)],
-                 say="Is forty points enough to stay up?"),
+        kit.Hook([(T("40 points"), 140, kit.CYAN), (T("= safe?"), 120, kit.WHITE)],
+                 [(T("We checked {k} seasons of 38 games.", k=F["seasons"]), 52, kit.WHITE),
+                  (T("{k} European leagues · 2021/22 to 2025/26", k=F["leagues"]), 42, kit.GREY)],
+                 say=T("Is forty points enough to stay up?")),
         ladder,
-        kit.Bars("Points the 17th-placed team had", [
-            {"label": lg, "frac": v / 50, "value": f"{v:.0f} pts", "good": v < 40} for lg, v in order
-        ], note=f"In {lo[0]}, {lo[1]:.0f} was enough. In {hi[0]}, you need {hi[1]:.0f}."),
-        kit.End([("How many points will", 60, kit.WHITE), ("your team need?", 100, kit.CYAN)],
-                cta="Comment team + number", say="How many will your team need?"),
+        kit.Bars(T("Points the 17th-placed team had"), [
+            {"label": L(lg), "frac": v / 50, "value": T("{p} pts", p=round(v)), "good": v < 40} for lg, v in order
+        ], note=T("In {lo}, {lv} was enough. In {hi}, you need {hv}.", lo=L(lo[0]), lv=round(lo[1]),
+                  hi=L(hi[0]), hv=round(hi[1]))),
+        kit.End([(T("How many points will"), 60, kit.WHITE), (T("your team need?"), 100, kit.CYAN)],
+                cta=T("Comment team + number"), say=T("How many will your team need?")),
     ]
-    source = (f"Data: Epifani match database · {F['leagues']} leagues with 20 teams · 2021/22 to 2025/26 "
-              "· relegated = bottom three, points from results only")
-    long = (f"We checked every relegated team in {F['seasons']} seasons of 38 games ({F['leagues']} European "
-            f"leagues). {F['over40']} of {n} went down with 40 points or more, the worst {w['team']} with "
-            f"{w['pts']} ({w['league']} {w['season']}). The 17th-placed team averaged {lo[1]:.0f} points in "
-            f"{lo[0]} but {hi[1]:.0f} in {hi[0]}.")
-    short = f"{F['over40']} of {n} relegated teams had 40+. {w['team']} went down with {w['pts']}."
-    caps = kit.make_captions("40 points = safe?", long, short,
-                             "How many points will your team need? Team + number",
-                             "Is 40 points enough to stay up?",
-                             "#football #premierleague #seriea #laliga #footballstats")
+    source = T("Data: Epifani match database · {k} leagues with 20 teams · 2021/22 to 2025/26 "
+               "· relegated = bottom three, points from results only", k=F["leagues"])
+    long = T("We checked every relegated team in {s} seasons of 38 games ({k} European leagues). {o} of {n} "
+             "went down with 40 points or more, the worst {team} with {pts} ({lg}). The 17th-placed team "
+             "averaged {lv} points in {lo} but {hv} in {hi}.", s=F["seasons"], k=F["leagues"], o=F["over40"],
+             n=n, team=clubs.name(w["team"]), pts=w["pts"], lg=wl, lv=round(lo[1]), lo=L(lo[0]),
+             hv=round(hi[1]), hi=L(hi[0]))
+    short = T("{o} of {n} relegated teams had 40+. {team} went down with {pts}.", o=F["over40"], n=n,
+              team=clubs.name(w["team"]), pts=w["pts"])
+    caps = kit.make_captions(T("40 points = safe?"), long, short,
+                             T("How many points will your team need? Team + number"),
+                             T("Is 40 points enough to stay up?"),
+                             T("#football #premierleague #seriea #laliga #footballstats"))
     return kit.finish(NAME, TITLE, scenes, source, caps, {k: v for k, v in F.items() if k != "down"})
 
 

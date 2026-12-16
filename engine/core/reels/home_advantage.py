@@ -5,6 +5,7 @@ Home-win share of every match with a result in each league the engine tracks (le
 1,000 matches), from 2021/22 on. Bars are drawn on the true 0-100% scale.
 """
 from core.reels import data, kit
+from core.reels.lang import T, league as L, n as N, share as P
 
 NAME = "home_advantage"
 TITLE = "Home advantage: where is it biggest?"
@@ -25,8 +26,8 @@ def compute() -> dict:
 
 
 def _bar(r, good):
-    return {"label": r["league"], "frac": r["home"], "value": f"{r['home'] * 100:.0f}%",
-            "sub": f"home wins · away {r['away'] * 100:.0f}%", "good": good}
+    return {"label": L(r["league"]), "frac": r["home"], "value": P(r["home"]),
+            "sub": T("home wins · away {p}", p=P(r["away"])), "good": good}
 
 
 def build() -> dict:
@@ -34,31 +35,33 @@ def build() -> dict:
     rows, k = F["rows"], F["leagues"]
     top, bottom = rows[:5], rows[-5:][::-1]
     sa = next((i for i, r in enumerate(rows) if r["league"] == "Serie A"), None)
-    sa_note = (f"Serie A: {rows[sa]['home'] * 100:.0f}%, {kit.ordinal(sa + 1)} of {k}." if sa is not None
-               else f"Smallest: {rows[-1]['league']}.")
+    sa_note = (T("Serie A: {p}, {o} of {k}.", p=P(rows[sa]["home"]), o=kit.ordinal(sa + 1), k=k) if sa is not None
+               else T("Smallest: {lg}.", lg=L(rows[-1]["league"])))
+    t0 = top[0]
     scenes = [
-        kit.Hook([("Home advantage:", 104, kit.WHITE), ("where is it biggest?", 100, kit.CYAN)],
-                 [(f"We checked {F['matches']:,} matches.", 52, kit.WHITE),
-                  (f"{k} leagues · 2021/22 to today", 42, kit.GREY)],
-                 say="Where is home advantage biggest in football?"),
-        kit.Bars("Biggest home advantage", [_bar(r, True) for r in top],
-                 note=f"{top[0]['league']}: home teams win {top[0]['home'] * 100:.0f}% of matches.", dur=5.0,
-                 gap=0.4, say=f"{top[0]['league']}. Home teams win {top[0]['home'] * 100:.0f} percent.",
+        kit.Hook([(T("Home advantage:"), 104, kit.WHITE), (T("where is it biggest?"), 100, kit.CYAN)],
+                 [(T("We checked {n} matches.", n=N(F["matches"])), 52, kit.WHITE),
+                  (T("{k} leagues · 2021/22 to today", k=k), 42, kit.GREY)],
+                 say=T("Where is home advantage biggest in football?")),
+        kit.Bars(T("Biggest home advantage"), [_bar(r, True) for r in top],
+                 note=T("{lg}: home teams win {p} of matches.", lg=L(t0["league"]), p=P(t0["home"])), dur=5.0,
+                 gap=0.4, say=T("{lg}. Home teams win {x} percent.", lg=L(t0["league"]), x=round(t0["home"] * 100)),
                  say_at=2.4),
-        kit.Bars("Smallest home advantage", [_bar(r, False) for r in bottom], note=sa_note, dur=5.0, gap=0.4),
-        kit.End([("Hardest away ground", 64, kit.WHITE), ("you've ever been to?", 92, kit.CYAN)],
-                cta="Comment it", say="What's the hardest away ground you've ever been to?"),
+        kit.Bars(T("Smallest home advantage"), [_bar(r, False) for r in bottom], note=sa_note, dur=5.0, gap=0.4),
+        kit.End([(T("Hardest away ground"), 64, kit.WHITE), (T("you've ever been to?"), 92, kit.CYAN)],
+                cta=T("Comment it"), say=T("What's the hardest away ground you've ever been to?")),
     ]
-    source = f"Data: Epifani match database · {k} leagues · {F['matches']:,} matches since 2021/22 · share of home wins"
-    long = (f"Home-win share across {F['matches']:,} matches in {k} leagues since 2021/22. Biggest: "
-            + ", ".join(f"{r['league']} {r['home'] * 100:.0f}%" for r in top[:3]) + ". Smallest: "
-            + ", ".join(f"{r['league']} {r['home'] * 100:.0f}%" for r in bottom[:3]) + ".")
-    short = (f"Biggest: {top[0]['league']} {top[0]['home'] * 100:.0f}% home wins. "
-             f"Smallest: {bottom[0]['league']} {bottom[0]['home'] * 100:.0f}%. {sa_note}")
-    caps = kit.make_captions("Home advantage: where is it biggest?", long, short,
-                             "Hardest away ground you've ever been to?",
-                             "Where is home advantage biggest in football?",
-                             "#football #seriea #premierleague #brasileirao #footballstats")
+    source = T("Data: Epifani match database · {k} leagues · {n} matches since 2021/22 · share of home wins",
+               k=k, n=N(F["matches"]))
+    lst = lambda rs: ", ".join(f"{L(r['league'])} {P(r['home'])}" for r in rs)
+    long = T("Home-win share across {n} matches in {k} leagues since 2021/22. Biggest: {top}. Smallest: {bot}.",
+             n=N(F["matches"]), k=k, top=lst(top[:3]), bot=lst(bottom[:3]))
+    short = T("Biggest: {lg} {p} home wins. Smallest: {lg2} {p2}. {sa}", lg=L(t0["league"]), p=P(t0["home"]),
+              lg2=L(bottom[0]["league"]), p2=P(bottom[0]["home"]), sa=sa_note)
+    caps = kit.make_captions(T("Home advantage: where is it biggest?"), long, short,
+                             T("Hardest away ground you've ever been to?"),
+                             T("Where is home advantage biggest in football?"),
+                             T("#football #seriea #premierleague #brasileirao #footballstats"))
     return kit.finish(NAME, TITLE, scenes, source, caps, F)
 
 

@@ -7,6 +7,7 @@ won, over every finished match 2021/22 to 2025/26. Lower = harder to predict.
 import numpy as np
 
 from core.reels import data, kit, shows
+from core.reels.lang import T, league as L, n as N, share as P
 
 NAME = "unpredictable"
 TITLE = "Europe's most unpredictable league?"
@@ -40,31 +41,34 @@ def build() -> dict:
     by = {r["league"]: r for r in rows}
     stars = sorted((by[s] for s in STARS if s in by), key=lambda r: r["fav"])
     reveal = [r for r in reversed(rows) if r["league"] in GEO]          # most predictable first, answer last
-    europe = shows.MapReveal("How often the bookies' favourite wins", [
-        {"league": r["league"], "iso": GEO[r["league"]][0], "lat": GEO[r["league"]][1], "lon": GEO[r["league"]][2],
-         "value": r["fav"]} for r in reveal],
-        note=f"In {sum(r['fav'] < 0.5 for r in rows)} of {len(rows)} leagues, the favourite wins less than half.")
-    europe.say = f"{most['league']}. The favourite wins only {most['fav']:.0%}."
+    europe = shows.MapReveal(T("How often the bookies' favourite wins"), [
+        {"league": L(r["league"]), "iso": GEO[r["league"]][0], "lat": GEO[r["league"]][1],
+         "lon": GEO[r["league"]][2], "value": r["fav"]} for r in reveal],
+        note=T("In {k} of {n} leagues, the favourite wins less than half.", k=sum(r["fav"] < 0.5 for r in rows),
+               n=len(rows)))
+    europe.say = T("{lg}. The favourite wins only {p}.", lg=L(most["league"]), p=P(most["fav"]))
     europe.say_at = europe._end + 0.4
     scenes = [
-        kit.Hook([("Europe's most", 100, kit.WHITE), ("unpredictable league?", 92, kit.CYAN)],
-                 [(f"How often the favourite wins: {F['leagues']} leagues.", 48, kit.WHITE),
-                  (f"{F['n']:,} matches · 2021/22 to 2025/26", 42, kit.GREY)],
-                 say="Which league in Europe is the hardest to predict?"),
+        kit.Hook([(T("Europe's most"), 100, kit.WHITE), (T("unpredictable league?"), 92, kit.CYAN)],
+                 [(T("How often the favourite wins: {k} leagues.", k=F["leagues"]), 48, kit.WHITE),
+                  (T("{n} matches · 2021/22 to 2025/26", n=N(F["n"])), 42, kit.GREY)],
+                 say=T("Which league in Europe is the hardest to predict?")),
         europe,
-        kit.End([("Which league", 70, kit.WHITE), ("feels most chaotic?", 90, kit.CYAN)],
-                cta="Comment the league", say="Which league feels the most chaotic to you?"),
+        kit.End([(T("Which league"), 70, kit.WHITE), (T("feels most chaotic?"), 90, kit.CYAN)],
+                cta=T("Comment the league"), say=T("Which league feels the most chaotic to you?")),
     ]
-    source = (f"Data: Epifani match database · {F['leagues']} European leagues · 2021/22 to 2025/26 "
-              "· favourite = shorter closing 1X2 price")
-    long = (f"How often the bookies' favourite won in {F['leagues']} European leagues ({F['n']:,} matches, "
-            f"2021/22 to 2025/26). Least: {most['league']}, {most['fav']:.0%}. Most: {least['league']}, "
-            f"{least['fav']:.0%}. Top five: " + ", ".join(f"{r['league']} {r['fav']:.0%}" for r in stars) + ".")
-    short = f"Favourite wins only {most['fav']:.0%} in {most['league']}, {least['fav']:.0%} in {least['league']}."
-    caps = kit.make_captions("Europe's most unpredictable league?", long, short,
-                             "Which league feels most chaotic to you? Comment the league",
-                             "Which football league is the hardest to predict?",
-                             "#football #serieb #premierleague #seriea #footballstats")
+    source = T("Data: Epifani match database · {k} European leagues · 2021/22 to 2025/26 "
+               "· favourite = shorter closing 1X2 price", k=F["leagues"])
+    long = T("How often the bookies' favourite won in {k} European leagues ({n} matches, 2021/22 to 2025/26). "
+             "Least: {lg1}, {p1}. Most: {lg2}, {p2}. Top five: {top}.", k=F["leagues"], n=N(F["n"]),
+             lg1=L(most["league"]), p1=P(most["fav"]), lg2=L(least["league"]), p2=P(least["fav"]),
+             top=", ".join(f"{L(r['league'])} {P(r['fav'])}" for r in stars))
+    short = T("Favourite wins only {p1} in {lg1}, {p2} in {lg2}.", p1=P(most["fav"]), lg1=L(most["league"]),
+              p2=P(least["fav"]), lg2=L(least["league"]))
+    caps = kit.make_captions(T("Europe's most unpredictable league?"), long, short,
+                             T("Which league feels most chaotic to you? Comment the league"),
+                             T("Which football league is the hardest to predict?"),
+                             T("#football #serieb #premierleague #seriea #footballstats"))
     return kit.finish(NAME, TITLE, scenes, source, caps, {k: v for k, v in F.items()})
 
 

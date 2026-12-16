@@ -17,7 +17,8 @@ from dataclasses import dataclass
 import numpy as np
 from PIL import Image, ImageDraw
 
-from core.reels import clubs
+from core.reels import clubs, lang
+from core.reels.lang import T
 from core.reels.kit import (BG, CYAN, GREEN, GREY, RED, W, WHITE, ease, font, mix, pop, read_time,
                             text_c, ball)
 
@@ -95,14 +96,14 @@ class Slips:
                     f = font(f.size - 2)
                 d.text((74, y + (46 - f.size) // 2), nm, font=f, fill=INK)
             d.rounded_rectangle((640, 78, 824, 204), radius=18, fill=(20, 20, 26))
-            d.text((662, 86), "ODDS", font=font(24, "Medium"), fill=(150, 150, 160))
+            d.text((662, 86), T("ODDS"), font=font(24, "Medium"), fill=(150, 150, 160))
             of = font(62)
             o = f"{s['odds']:.2f}"
             d.text((732 - d.textlength(o, font=of) / 2, 116), o, font=of, fill=CYAN)
             for x in range(36, 824, 22):
                 d.line((x, 232, x + 11, 232), fill=(190, 188, 180), width=3)
             if done:
-                d.text((36, 252), "Full time", font=font(32, "Medium"), fill=(110, 110, 118))
+                d.text((36, 252), T("Full time"), font=font(32, "Medium"), fill=(110, 110, 118))
                 d.text((36, 290), s["score"], font=font(64), fill=INK)
             self._cache[key] = im
         return self._cache[key]
@@ -110,9 +111,11 @@ class Slips:
     def _stamp(self, res: str, scale: float) -> Image.Image:
         key = ("stamp", res, round(scale, 2))
         if key not in self._cache:
-            word, col = {"W": ("WON", GREEN), "D": ("DRAW", AMBER), "L": ("LOST", RED)}[res]
+            word, col = {"W": (T("WON"), GREEN), "D": (T("DRAW"), AMBER), "L": (T("LOST"), RED)}[res]
             col = tuple(int(c * 0.85) for c in col) if res == "W" else col
             f = font(70)
+            while f.size > 40 and ImageDraw.Draw(Image.new("L", (1, 1))).textlength(word, font=f) > 290:
+                f = font(f.size - 4)          # longer words (PERDIDA) shrink to fit the stamp
             im = Image.new("RGBA", (330, 126), (0, 0, 0, 0))
             d = ImageDraw.Draw(im)
             d.rounded_rectangle((6, 6, 323, 119), radius=16, outline=col + (235,), width=10)
@@ -145,8 +148,8 @@ class Slips:
                 img.paste(stp, (int(cx + 160 - stp.width / 2), int(cy + 110 - stp.height / 2)), stp)
         f = font(46, "Medium")
         won, dr, lost = res.count("W"), res.count("D"), res.count("L")
-        _rich_c(d, 1030, [(f"Won {won}", GREEN), ("   ·   ", GREY), (f"Draw {dr}", AMBER), ("   ·   ", GREY),
-                          (f"Lost {lost}", RED)], f, a)
+        _rich_c(d, 1030, [(T("Won {k}", k=won), GREEN), ("   ·   ", GREY), (T("Draw {k}", k=dr), AMBER),
+                          ("   ·   ", GREY), (T("Lost {k}", k=lost), RED)], f, a)
         if self.caption:
             text_c(d, 1130, self.caption, font(50), WHITE, ease((t - self._end - 0.6) / 0.4))
 
@@ -234,7 +237,7 @@ class ScoreRace:
             d.rounded_rectangle((970, 338, 984, 382), radius=4, fill=clubs.colour(aw))
         d.line((80, 360, 1000, 360), fill=(10, 10, 12), width=3)
         c, tot = self._counts(t)
-        _rich_c(d, 450, [("Matches counted  ", GREY), (f"{int(tot):,}", WHITE)], font(44, "Medium"), a)
+        _rich_c(d, 450, [(T("Matches counted") + "  ", GREY), (lang.n(tot), WHITE)], font(44, "Medium"), a)
         # race
         top = max(1.0, float(c.max()))
         y0, row = 560, 128
@@ -249,7 +252,7 @@ class ScoreRace:
             wbar = 620 * c[i] / top
             d.rounded_rectangle((270, y + 18, 270 + max(20, wbar), y + 86), radius=14, fill=mix(BG, col, a))
             share = c[i] / max(1.0, tot)
-            d.text((270 + max(20, wbar) + 18, y + 26), f"{share:.1%}", font=font(44, "Medium"),
+            d.text((270 + max(20, wbar) + 18, y + 26), lang.share(share, 1), font=font(44, "Medium"),
                    fill=mix(BG, WHITE if is_lead else GREY, a))
         if self.note:
             text_c(d, 1370, self.note, font(46, "Medium"), CYAN, ease((t - self._end - 1.0) / 0.5))
@@ -445,7 +448,7 @@ class Tug:
                 d.text((x + 52, 1148), lab, font=sf, fill=WHITE if ok else GREY)
                 x += 430
         n = len(self.items)
-        _rich_c(d, 1270, [("Champions checked  ", GREY), (f"{len(live)} of {n}", WHITE)], font(42, "Medium"), a)
+        _rich_c(d, 1270, [(T("Champions checked") + "  ", GREY), (T("{a} of {b}", a=len(live), b=n), WHITE)], font(42, "Medium"), a)
         if self.caption:
             text_c(d, 1370, self.caption, font(50, "Medium"), CYAN, done)
 
@@ -474,7 +477,7 @@ class Gauge:
     items: list             # [{"label", "value" 0-1}] in order; the last is the answer
     lo: float = 0.3
     hi: float = 0.8
-    mark: tuple = (0.5, "COIN FLIP")
+    mark: tuple = (0.5, "")      # label "" = "COIN FLIP" in the reel's language
     per: float = 1.7
     last_pause: float = 1.0
     note: str = ""
@@ -537,7 +540,8 @@ class Gauge:
             x += 0.1
         mx, my = self._xy(self.mark[0], r - 74)
         mf = font(30, "Medium")
-        d.text((mx - d.textlength(self.mark[1], font=mf) / 2, my - 10), self.mark[1], font=mf, fill=mix(BG, AMBER, a))
+        ml = self.mark[1] or T("COIN FLIP")
+        d.text((mx - d.textlength(ml, font=mf) / 2, my - 10), ml, font=mf, fill=mix(BG, AMBER, a))
         nx, ny = self._xy(v, r - 40)
         d.line([(cx, cy), (nx, ny)], fill=WHITE, width=12)
         d.ellipse((cx - 30, cy - 30, cx + 30, cy + 30), fill=WHITE)
@@ -553,7 +557,7 @@ class Gauge:
             it = self.items[i]
             c = GREEN if it["value"] >= self.mark[0] + 0.05 else AMBER
             d.text((150, y), it["label"], font=lf, fill=WHITE)
-            s = f"{it['value']:.0%}"
+            s = lang.share(it['value'])
             d.text((930 - d.textlength(s, font=lf), y), s, font=lf, fill=c)
             y += 56
         if self.note:
@@ -632,7 +636,8 @@ class Ladder:
         for x in range(185, 1000, 28):
             d.line((x, ly, x + 16, ly), fill=mix(BG, RED, a), width=4)
         lf = font(36)
-        d.text((990 - d.textlength(f"{self.line:g} pts", font=lf), ly - 46), f"{self.line:g} pts", font=lf,
+        pl = T("{p} pts", p=f"{self.line:g}")
+        d.text((990 - d.textlength(pl, font=lf), ly - 46), pl, font=lf,
                fill=mix(BG, RED, a))
         r = max(8, min(13, self._step * 0.48))
         for i, it in enumerate(self.items):
@@ -654,7 +659,7 @@ class Ladder:
                 x = 210 + self._slot[self.highlight] * (2 * r + 16)
                 yy = self._y(it["pts"])
                 d.ellipse((x - r - 14, yy - r - 14, x + r + 14, yy + r + 14), outline=mix(BG, WHITE, h), width=5)
-                s = f"{clubs.name(it['team'])}  {it['pts']} pts"
+                s = f"{clubs.name(it['team'])}  " + T("{p} pts", p=it["pts"])
                 nf = font(40)
                 d.text((x + r + 30, yy - 60), s, font=nf, fill=mix(BG, WHITE, h))
         if self.caption:
@@ -759,7 +764,7 @@ class MapReveal:
             if ring < 1:
                 q = 13 + 40 * ring
                 d.ellipse((x - q, y - q, x + q, y + q), outline=mix(BG, col, 1 - ring), width=3)
-            s = f"{it['value']:.0%}"
+            s = lang.share(it['value'])
             sw = d.textlength(s, font=lf)
             tx = x - sw - 20 if x > 820 else x + 18
             d.text((tx, y - 17), s, font=lf, fill=mix(BG, WHITE, ease((t - self._t[i]) / 0.3)))
@@ -768,7 +773,7 @@ class MapReveal:
             d.rounded_rectangle((90, 1350, 990, 1470), radius=22, fill=(24, 24, 30))
             nf, vf = font(54), font(60)
             d.text((130, 1378), it["league"], font=nf, fill=WHITE)
-            s = f"{it['value']:.0%}"
+            s = lang.share(it['value'])
             d.text((950 - d.textlength(s, font=vf), 1372), s, font=vf, fill=self._col(it["value"]))
         if self.note:
             text_c(d, 1490, self.note, font(40, "Medium"), CYAN, ease((t - self._end - 0.6) / 0.5))

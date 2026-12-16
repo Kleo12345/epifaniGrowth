@@ -12,6 +12,7 @@ from pathlib import Path
 import pandas as pd
 
 from core.reels import kit, shows
+from core.reels.lang import T, league as L, n as N, share as P
 
 NAME = "nba_what_wins"
 TITLE = "What wins NBA games?"
@@ -59,33 +60,35 @@ def build() -> dict:
     taken = st["FG3A"]
     order = sorted(F["stats"], key=lambda s: -s["win"])
     a, b = F["seasons"]
-    dial = shows.Gauge("How often the team with... won",
-                       [{"label": s["label"], "value": s["win"]} for s in reversed(order)],
-                       note=f"3s per game: {F['threes_first']:.0f} in {a}, {F['threes_last']:.0f} now. "
-                            f"Taking more? A coin flip.")
-    dial.say = f"{order[0]['label']}. They win {order[0]['win']:.0%} of the time."
+    f0, f1 = round(F["threes_first"]), round(F["threes_last"])
+    dial = shows.Gauge(T("How often the team with... won"),
+                       [{"label": T(s["label"]), "value": s["win"]} for s in reversed(order)],
+                       note=T("3s per game: {f0} in {a}, {f1} now. Taking more? A coin flip.", f0=f0, a=a, f1=f1))
+    dial.say = T("{stat}. They win {p} of the time.", stat=T(order[0]["label"]), p=P(order[0]["win"]))
     dial.say_at = dial._s[-1] + 1.0
     scenes = [
-        kit.Hook([("What wins", 120, kit.WHITE), ("NBA games?", 130, kit.CYAN)],
-                 [(f"We checked {F['games']:,} games.", 52, kit.WHITE),
-                  (f"Every regular season · {a} to {b}", 42, kit.GREY)],
-                 say="What actually wins NBA games?"),
+        kit.Hook([(T("What wins"), 120, kit.WHITE), (T("NBA games?"), 130, kit.CYAN)],
+                 [(T("We checked {n} games.", n=N(F["games"])), 52, kit.WHITE),
+                  (T("Every regular season · {a} to {b}", a=a, b=b), 42, kit.GREY)],
+                 say=T("What actually wins NBA games?")),
         dial,
-        kit.End([("What does your team", 60, kit.WHITE), ("need most?", 110, kit.CYAN)],
-                cta="Comment team + stat", say="So what does your team need most?"),
+        kit.End([(T("What does your team"), 60, kit.WHITE), (T("need most?"), 110, kit.CYAN)],
+                cta=T("Comment team + stat"), say=T("So what does your team need most?")),
     ]
-    source = f"Data: NBA.com team game logs · {F['games']:,} regular-season games · {a} to {b} · ties left out"
-    long = (f"We checked {F['games']:,} NBA regular-season games ({a} to {b}). The team with more assists won "
-            f"{st['AST']['win']:.0%}, more rebounds {st['REB']['win']:.0%}, more 3s made {st['FG3M']['win']:.0%}, "
-            f"fewer turnovers {st['TOV']['win']:.0%}. More 3s taken: {taken['win']:.0%}, a coin flip, even though "
-            f"teams now take {F['threes_last']:.0f} a game (from {F['threes_first']:.0f}).")
-    short = (f"More assists won {st['AST']['win']:.0%} of NBA games. More 3s taken: {taken['win']:.0%}. "
-             f"Coin flip.")
-    caps = kit.make_captions("What wins NBA games?", long, short,
-                             "What does your team need most? Team + stat",
-                             "What actually wins NBA games?", "#nba #basketball #nbastats")
+    source = T("Data: NBA.com team game logs · {n} regular-season games · {a} to {b} · ties left out",
+               n=N(F["games"]), a=a, b=b)
+    long = T("We checked {n} NBA regular-season games ({a} to {b}). The team with more assists won {ast}, "
+             "more rebounds {reb}, more 3s made {fg3}, fewer turnovers {tov}. More 3s taken: {tk}, a coin flip, "
+             "even though teams now take {f1} a game (from {f0}).", n=N(F["games"]), a=a, b=b,
+             ast=P(st["AST"]["win"]), reb=P(st["REB"]["win"]), fg3=P(st["FG3M"]["win"]),
+             tov=P(st["TOV"]["win"]), tk=P(taken["win"]), f1=f1, f0=f0)
+    short = T("More assists won {ast} of NBA games. More 3s taken: {tk}. Coin flip.",
+              ast=P(st["AST"]["win"]), tk=P(taken["win"]))
+    caps = kit.make_captions(T("What wins NBA games?"), long, short,
+                             T("What does your team need most? Team + stat"),
+                             T("What actually wins NBA games?"), T("#nba #basketball #nbastats"))
     for p in caps.values():   # football data note doesn't apply here
-        p["caption"] = p["caption"].replace(kit.DATA_NOTE, "Data: NBA.com team game logs.")
+        p["caption"] = p["caption"].replace(T(kit.DATA_NOTE), T("Data: NBA.com team game logs."))
     return kit.finish(NAME, TITLE, scenes, source, caps, F)
 
 

@@ -7,6 +7,7 @@ home-away. The options are the four most common results.
 import pandas as pd
 
 from core.reels import data, kit, shows
+from core.reels.lang import T, league as L, n as N, share as P
 
 NAME = "common_score"
 TITLE = "The most common score in football?"
@@ -44,28 +45,31 @@ def build() -> dict:
     first = top[0]
     every_nil = round(1 / F["nil_share"])
     R = F["race"]
-    race = shows.ScoreRace("Every final score, counted in date order", R["labels"], R["curves"], R["totals"],
-                           R["board"], note=f"0-0? Only 1 game in {every_nil}.")
-    race.say = f"{first['score'].replace('-', ' ')}. One game in {round(1 / first['share'])}."
+    race = shows.ScoreRace(T("Every final score, counted in date order"), R["labels"], R["curves"], R["totals"],
+                           R["board"], note=T("0-0? Only 1 game in {k}.", k=every_nil))
+    h, g = first["score"].split("-")
+    race.say = T("{h} {a}. One game in {k}.", h=h, a=g, k=round(1 / first["share"]))   # es: "1 a 1"
     race.say_at = race._end + 0.4
+    lg = F["leagues"]
     scenes = [
-        kit.Hook([("The most common", 100, kit.WHITE), ("score in football?", 100, kit.CYAN)],
-                 [(f"We counted {n:,} matches.", 52, kit.WHITE),
-                  (f"{F['leagues']} European leagues · 2021/22 to 2025/26", 42, kit.GREY)],
-                 say="What's the most common score in football?"),
+        kit.Hook([(T("The most common"), 100, kit.WHITE), (T("score in football?"), 100, kit.CYAN)],
+                 [(T("We counted {n} matches.", n=N(n)), 52, kit.WHITE),
+                  (T("{k} European leagues · 2021/22 to 2025/26", k=lg), 42, kit.GREY)],
+                 say=T("What's the most common score in football?")),
         race,
-        kit.End([("Your team's most", 60, kit.WHITE), ("common score?", 100, kit.CYAN)],
-                cta="Comment your guess", say="Now guess your team's most common score."),
+        kit.End([(T("Your team's most"), 60, kit.WHITE), (T("common score?"), 100, kit.CYAN)],
+                cta=T("Comment your guess"), say=T("Now guess your team's most common score.")),
     ]
-    source = f"Data: Epifani match database · {F['leagues']} European leagues · 2021/22 to 2025/26 · final scores"
-    long = (f"We counted {n:,} league matches in {F['leagues']} European leagues (2021/22 to 2025/26). "
-            f"The most common score is {first['score']} ({first['share']:.1%}), then "
-            f"{', '.join(r['score'] for r in top[1:4])}. 0-0 is only 1 game in {every_nil}.")
-    short = f"Most common score: {first['score']} ({first['share']:.1%} of {n:,} matches). 0-0? 1 in {every_nil}."
-    caps = kit.make_captions("The most common score in football?", long, short,
-                             "Guess your team's most common score",
-                             "What is the most common score in football?",
-                             "#football #premierleague #seriea #laliga #footballstats")
+    source = T("Data: Epifani match database · {k} European leagues · 2021/22 to 2025/26 · final scores", k=lg)
+    long = T("We counted {n} league matches in {k} European leagues (2021/22 to 2025/26). The most common "
+             "score is {score} ({p}), then {next}. 0-0 is only 1 game in {e}.", n=N(n), k=lg,
+             score=first["score"], p=P(first["share"], 1), next=", ".join(r["score"] for r in top[1:4]), e=every_nil)
+    short = T("Most common score: {score} ({p} of {n} matches). 0-0? 1 in {e}.", score=first["score"],
+              p=P(first["share"], 1), n=N(n), e=every_nil)
+    caps = kit.make_captions(T("The most common score in football?"), long, short,
+                             T("Guess your team's most common score"),
+                             T("What is the most common score in football?"),
+                             T("#football #premierleague #seriea #laliga #footballstats"))
     return kit.finish(NAME, TITLE, scenes, source, caps, F)
 
 

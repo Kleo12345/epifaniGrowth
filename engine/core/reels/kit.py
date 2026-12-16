@@ -8,13 +8,15 @@ Layout: 1080x1920. Text stays between y=180 and y=1560 (Reels, TikTok and Shorts
 their own captions) and left of x=880 for anything that matters (their buttons sit on the right edge).
 """
 import math
+import os
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from core.reels import sound, voice
+from core.reels import lang, sound, voice
+from core.reels.lang import T
 
 ENGINE = Path(__file__).resolve().parents[2]
 OUT_DIR = ENGINE / "assets" / "output" / "reels"
@@ -280,7 +282,7 @@ class Bars:
 class End:
     """The question for the comments, a bouncing arrow, the avatar and the site."""
     lines: list            # [(text, size, color)]
-    cta: str = "Comment below"
+    cta: str = ""          # default: "Comment below" in the reel's language
     dur: float = 3.6
     say: str = ""
     say_at: float = 0.3
@@ -290,7 +292,7 @@ class End:
         for i, (s, size, col) in enumerate(self.lines):
             y = text_c(d, y, s, font(size, "Bold" if i else "Medium"), col, ease((t - i * 0.3) / 0.5)) + 8
         c = ease((t - 1.0) / 0.5)
-        y = text_c(d, y + 40, self.cta, font(58, "Medium"), WHITE, c)
+        y = text_c(d, y + 40, self.cta or T("Comment below"), font(58, "Medium"), WHITE, c)
         yb = y + 30 + 14 * math.sin(t * 6)
         d.polygon([(W / 2 - 34, yb), (W / 2 + 34, yb), (W / 2, yb + 44)], fill=mix(BG, WHITE, c))
         av = _avatar()
@@ -376,12 +378,8 @@ def render(scenes: list, out: Path, source: str = "") -> Path:
     return out
 
 
-def pct(a: int, b: int) -> str:
-    return f"{round(100 * a / b)}%" if b else "n/a"
-
-
-def ordinal(n: int) -> str:
-    return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+pct = lang.pct            # 45% / 45 %
+ordinal = lang.ordinal    # 17th / 17.º
 
 
 DATA_NOTE = "Data: Epifani's match database, tables rebuilt from results (points deductions ignored)."
@@ -389,12 +387,15 @@ DATA_NOTE = "Data: Epifani's match database, tables rebuilt from results (points
 
 def make_captions(hook: str, long: str, short: str, question: str, yt_title: str, tags: str) -> dict:
     """Per platform, in the shape core/social_publish.publish() posts: {platform: {caption, hashtags}}.
-    YouTube takes the caption's first line as the Short's title."""
+    YouTube takes the caption's first line as the Short's title. Spanish captions link the Spanish site."""
+    note, site = T(DATA_NOTE), ("epifanii.com/es" if lang.es() else "epifanii.com")
+    if lang.es() and voice.enabled() and not os.getenv("REEL_VOICE_ES", voice.ES_DEFAULT).startswith(("ef_", "em_")):
+        site += f"\n{voice.VOICE_CREDIT}"     # the Spanish voice's licence asks for a credit
     return {
-        "instagram": {"caption": f"{hook} {long}\n\n{question} 👇\n\n{DATA_NOTE} epifanii.com",
+        "instagram": {"caption": f"{hook} {long}\n\n{question} 👇\n\n{note} {site}",
                       "hashtags": tags},
         "tiktok": {"caption": f"{hook} {short} {question} 👇", "hashtags": tags + " #fyp"},
-        "youtube": {"caption": f"{yt_title} #shorts\n\n{long}\n\n{question}\n\n{DATA_NOTE} epifanii.com",
+        "youtube": {"caption": f"{yt_title} #shorts\n\n{long}\n\n{question}\n\n{note} {site}",
                     "hashtags": tags},
     }
 
@@ -402,6 +403,6 @@ def make_captions(hook: str, long: str, short: str, question: str, yt_title: str
 def finish(name: str, title: str, scenes: list, source: str, caps: dict, facts: dict) -> dict:
     """Render the reel and save its figures; returns what the daemon needs."""
     import json
-    out = render(scenes, OUT_DIR / f"{name}.mp4", source)
-    (OUT_DIR / f"{name}.json").write_text(json.dumps({"facts": facts, "captions": caps}, indent=1, default=str))
+    out = render(scenes, OUT_DIR / f"{name}{lang.suffix()}.mp4", source)
+    (OUT_DIR / f"{name}{lang.suffix()}.json").write_text(json.dumps({"facts": facts, "captions": caps}, indent=1, default=str))
     return {"name": name, "title": title, "video_path": str(out), "captions": caps, "facts": facts}

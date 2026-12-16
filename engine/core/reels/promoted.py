@@ -5,7 +5,8 @@ Europe's top five leagues. A promoted team is one in season S that was not in th
 (so the first season in the data has none). "Straight back down" means finishing in the bottom three
 of the table rebuilt from results, the same line for every league.
 """
-from core.reels import data, kit
+from core.reels import clubs, data, kit
+from core.reels.lang import T, league as L, n as N, share as P
 
 NAME = "promoted"
 TITLE = "Promoted teams = straight back down?"
@@ -47,33 +48,39 @@ def build() -> dict:
     rows, n, down = F["rows"], F["n"], F["down"]
     order = sorted(F["by_league"].items(), key=lambda kv: -kv[1]["down"] / kv[1]["n"])
     circle = [i for i, r in enumerate(rows) if r["league"] == "Premier League" and r["season"] in F["pl_all3"]]
-    all3 = (f"Premier League {' and '.join(F['pl_all3'])}: all three went down." if F["pl_all3"] else "")
+    all3 = (T("Premier League {seasons}: all three went down.", seasons=T(" and ").join(F["pl_all3"]))
+            if F["pl_all3"] else "")
+    of = lambda a, z: T("{a} of {b}", a=a, b=z)
+    s0, s1 = F["seasons"]
+    new = ", ".join(clubs.name(t) for t in F["current"])
     scenes = [
-        kit.Hook([("Promoted teams", 110, kit.WHITE), ("= straight back down?", 96, kit.CYAN)],
-                 [(f"Every promoted team in Europe's top 5 leagues: {n} of them.", 48, kit.WHITE),
-                  (f"{F['seasons'][0]} to {F['seasons'][1]}", 42, kit.GREY)]),
-        kit.Balls("Finished in the bottom three:",
-                  lambda shown, bad: f"{bad} of {shown}" if shown < n else f"{down} of {n}",
+        kit.Hook([(T("Promoted teams"), 110, kit.WHITE), (T("= straight back down?"), 96, kit.CYAN)],
+                 [(T("Every promoted team in Europe's top 5 leagues: {n} of them.", n=n), 48, kit.WHITE),
+                  (T("{a} to {b}", a=s0, b=s1), 42, kit.GREY)],
+                 say=T("Do promoted teams go straight back down?")),
+        kit.Balls(T("Finished in the bottom three:"),
+                  lambda shown, bad: of(bad, shown) if shown < n else of(down, n),
                   [not r["down"] for r in rows], caption=all3, circle=circle,
-                  good_word="stayed up", bad_word="bottom three"),
-        kit.Bars("Straight back down, by league", [
-            {"label": lg, "frac": v["down"] / v["n"], "value": kit.pct(v["down"], v["n"]),
-             "sub": f"{v['down']} of {v['n']}", "good": False} for lg, v in order
-        ], note=f"Toughest league to stay up in: {order[0][0]}.", dur=5.6, gap=0.45),
-        kit.End(([("This season's new boys:", 58, kit.WHITE), (", ".join(F["current"]), 64, kit.CYAN)]
-                 if F["current"] else [("Your promoted team:", 60, kit.WHITE), ("stay up or go down?", 92, kit.CYAN)]),
-                cta="Who stays up? Comment"),
+                  good_word=T("stayed up"), bad_word=T("bottom three")),
+        kit.Bars(T("Straight back down, by league"), [
+            {"label": L(lg), "frac": v["down"] / v["n"], "value": kit.pct(v["down"], v["n"]),
+             "sub": of(v["down"], v["n"]), "good": False} for lg, v in order
+        ], note=T("Toughest league to stay up in: {lg}.", lg=L(order[0][0])), dur=5.6, gap=0.45),
+        kit.End(([(T("This season's new boys:"), 58, kit.WHITE), (new, 64, kit.CYAN)]
+                 if F["current"] else [(T("Your promoted team:"), 60, kit.WHITE),
+                                       (T("stay up or go down?"), 92, kit.CYAN)]),
+                cta=T("Who stays up? Comment"), say=T("Who stays up this season?")),
     ]
-    source = (f"Data: Epifani match database · top 5 leagues · {F['seasons'][0]} to {F['seasons'][1]} "
-              "· bottom three of the final table")
-    long = (f"{down} of {n} promoted teams in Europe's top five leagues ({F['seasons'][0]} to "
-            f"{F['seasons'][1]}) finished in the bottom three. By league: "
-            + ", ".join(f"{lg} {v['down']} of {v['n']}" for lg, v in order) + "." + (f" {all3}" if all3 else ""))
-    short = f"{down} of {n} finished bottom three. {all3}".strip()
-    question = (f"{', '.join(F['current'])}: who stays up?" if F["current"] else "Will your promoted team stay up?")
-    caps = kit.make_captions("Promoted teams = straight back down?", long, short, question,
-                             "Do promoted teams go straight back down?",
-                             "#football #premierleague #seriea #laliga #bundesliga #footballstats")
+    source = T("Data: Epifani match database · top 5 leagues · {a} to {b} · bottom three of the final table",
+               a=s0, b=s1)
+    long = T("{d} of {n} promoted teams in Europe's top five leagues ({a} to {b}) finished in the bottom three. "
+             "By league: {by}.", d=down, n=n, a=s0, b=s1,
+             by=", ".join(f"{L(lg)} {of(v['down'], v['n'])}" for lg, v in order)) + (f" {all3}" if all3 else "")
+    short = (T("{d} of {n} finished bottom three.", d=down, n=n) + f" {all3}").strip()
+    question = (T("{teams}: who stays up?", teams=new) if F["current"] else T("Will your promoted team stay up?"))
+    caps = kit.make_captions(T("Promoted teams = straight back down?"), long, short, question,
+                             T("Do promoted teams go straight back down?"),
+                             T("#football #premierleague #seriea #laliga #bundesliga #footballstats"))
     return kit.finish(NAME, TITLE, scenes, source, caps, {k: v for k, v in F.items() if k != "rows"})
 
 

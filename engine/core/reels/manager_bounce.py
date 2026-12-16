@@ -6,7 +6,8 @@ differs from the previous game's (caretakers count), with 5 games on each side i
 Control: the same bad run with no change in the 5 games before or after, counted once per spell
 (windows do not overlap). Compares points per game in the 5 games before and the 5 after.
 """
-from core.reels import data, kit
+from core.reels import data, kit, lang
+from core.reels.lang import T, league as L, n as N, share as P
 
 NAME = "manager_bounce"
 TITLE = "Sack the manager = instant bounce?"
@@ -49,37 +50,41 @@ def compute() -> dict:
 
 
 def _bars(title, v, note):
+    f = lambda x: lang.dec(x, 2)
     return kit.Bars(title, [
-        {"label": "5 games before", "frac": v["before"] / 3, "value": f"{v['before']:.2f}",
-         "sub": "points per game", "good": False},
-        {"label": "5 games after", "frac": v["after"] / 3, "value": f"{v['after']:.2f}",
-         "sub": "points per game", "good": True},
+        {"label": T("5 games before"), "frac": v["before"] / 3, "value": f(v["before"]),
+         "sub": T("points per game"), "good": False},
+        {"label": T("5 games after"), "frac": v["after"] / 3, "value": f(v["after"]),
+         "sub": T("points per game"), "good": True},
     ], note=note, dur=5.2, gap=0.9)
 
 
 def build() -> dict:
     F = compute()
     c, k = F["changed"], F["kept"]
+    f = lambda x: lang.dec(x, 2)
     scenes = [
-        kit.Hook([("Sack the manager", 108, kit.WHITE), ("= instant bounce?", 118, kit.CYAN)],
-                 [(f"We checked {c['n']} changes after a bad run.", 52, kit.WHITE),
-                  (f"{F['leagues']} leagues · {F['seasons'][0]} to {F['seasons'][1]}", 42, kit.GREY)]),
-        _bars("Changed manager after a bad run", c, "More than double. Bounce confirmed?"),
-        _bars("Same bad run, KEPT the manager", k, "They bounced too. Bad runs end on their own."),
-        kit.End([("Your club's manager:", 60, kit.WHITE), ("keep or sack?", 100, kit.CYAN)],
-                cta="Comment KEEP or SACK"),
+        kit.Hook([(T("Sack the manager"), 108, kit.WHITE), (T("= instant bounce?"), 118, kit.CYAN)],
+                 [(T("We checked {n} changes after a bad run.", n=c["n"]), 52, kit.WHITE),
+                  (T("{k} leagues · {a} to {b}", k=F["leagues"], a=F["seasons"][0], b=F["seasons"][1]), 42, kit.GREY)],
+                 say=T("Sack the manager. Do you get an instant bounce?")),
+        _bars(T("Changed manager after a bad run"), c, T("More than double. Bounce confirmed?")),
+        _bars(T("Same bad run, KEPT the manager"), k, T("They bounced too. Bad runs end on their own.")),
+        kit.End([(T("Your club's manager:"), 60, kit.WHITE), (T("keep or sack?"), 100, kit.CYAN)],
+                cta=T("Comment KEEP or SACK"), say=T("Your club's manager. Keep, or sack?")),
     ]
-    source = (f"Data: Epifani match database · {F['leagues']} leagues · bad run = 3 points or fewer in 5 games "
-              "· points per game, 5 games each side")
-    long = (f"After a bad run (3 points or fewer in 5 games), {c['n']} teams changed manager: they went from "
-            f"{c['before']:.2f} to {c['after']:.2f} points per game. Teams on the same bad run that kept "
-            f"their manager went from {k['before']:.2f} to {k['after']:.2f}. The bounce comes anyway.")
-    short = (f"Changed manager: {c['before']:.2f} → {c['after']:.2f} points per game. "
-             f"Kept the manager: {k['before']:.2f} → {k['after']:.2f}.")
-    caps = kit.make_captions("Sack the manager = instant bounce?", long, short,
-                             "Your club's manager: keep or sack?",
-                             "Does sacking the manager really work?",
-                             "#football #premierleague #seriea #laliga #footballstats")
+    source = T("Data: Epifani match database · {k} leagues · bad run = 3 points or fewer in 5 games "
+               "· points per game, 5 games each side", k=F["leagues"])
+    long = T("After a bad run (3 points or fewer in 5 games), {n} teams changed manager: they went from {cb} to "
+             "{ca} points per game. Teams on the same bad run that kept their manager went from {kb} to {ka}. "
+             "The bounce comes anyway.", n=c["n"], cb=f(c["before"]), ca=f(c["after"]), kb=f(k["before"]),
+             ka=f(k["after"]))
+    short = T("Changed manager: {cb} → {ca} points per game. Kept the manager: {kb} → {ka}.",
+              cb=f(c["before"]), ca=f(c["after"]), kb=f(k["before"]), ka=f(k["after"]))
+    caps = kit.make_captions(T("Sack the manager = instant bounce?"), long, short,
+                             T("Your club's manager: keep or sack?"),
+                             T("Does sacking the manager really work?"),
+                             T("#football #premierleague #seriea #laliga #footballstats"))
     return kit.finish(NAME, TITLE, scenes, source, caps, F)
 
 

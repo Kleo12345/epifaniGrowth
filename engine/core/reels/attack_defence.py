@@ -6,6 +6,7 @@ results) the league's best attack (most goals scored), its best defence (fewest 
 or neither? Ties for most/fewest count for every team on that number.
 """
 from core.reels import data, kit, shows
+from core.reels.lang import T, league as L, n as N, share as P
 
 NAME = "attack_defence"
 TITLE = "Attack or defence: which wins titles?"
@@ -33,31 +34,31 @@ def build() -> dict:
     att, dfn = F["attack"], F["defence"]
     win_att = att >= dfn
     order = {lg: i for i, lg in enumerate(data.NAMES[f] for f in data.EUROPE)}
-    items = [{"team": r["team"], "label": f"{r['league']} {r['season']}", "l": r["attack"], "r": r["defence"]}
+    items = [{"team": r["team"], "label": f"{L(r['league'])} {r['season']}", "l": r["attack"], "r": r["defence"]}
              for r in sorted(rows, key=lambda r: (r["season"], order.get(r["league"], 99)))]
-    tug = shows.Tug("Every champion. Did it have the best...", ("Attack", kit.CYAN), ("Defence", shows.AMBER),
-                    items, caption=f"Both: {F['both']}.  Neither: {F['neither']}.")
-    tug.say = ("Attack wins titles." if win_att else "Defence wins titles.")
+    tug = shows.Tug(T("Every champion. Did it have the best..."), (T("Attack"), kit.CYAN), (T("Defence"), shows.AMBER),
+                    items, caption=T("Both: {b}.  Neither: {x}.", b=F["both"], x=F["neither"]))
+    tug.say = T("Attack wins titles.") if win_att else T("Defence wins titles.")
     tug.say_at = tug._end + 0.9
+    lg = F["leagues"]
     scenes = [
-        kit.Hook([("Attack wins games.", 92, kit.WHITE), ("Defence wins titles?", 92, kit.CYAN)],
-                 [(f"We checked {n} title races.", 52, kit.WHITE),
-                  (f"{F['leagues']} European leagues · 2021/22 to 2025/26", 42, kit.GREY)],
-                 say="Attack wins games. But does defence win titles?"),
+        kit.Hook([(T("Attack wins games."), 92, kit.WHITE), (T("Defence wins titles?"), 92, kit.CYAN)],
+                 [(T("We checked {n} title races.", n=n), 52, kit.WHITE),
+                  (T("{k} European leagues · 2021/22 to 2025/26", k=lg), 42, kit.GREY)],
+                 say=T("Attack wins games. But does defence win titles?")),
         tug,
-        kit.End([("Your team needs one thing.", 56, kit.WHITE), ("Attack or defence?", 100, kit.CYAN)],
-                cta="Comment A or D", say="Your team can only fix one. Attack, or defence?"),
+        kit.End([(T("Your team needs one thing."), 56, kit.WHITE), (T("Attack or defence?"), 100, kit.CYAN)],
+                cta=T("Comment A or D"), say=T("Your team can only fix one. Attack, or defence?")),
     ]
-    source = (f"Data: Epifani match database · {F['leagues']} leagues · 2021/22 to 2025/26 "
-              "· tables rebuilt from results")
-    long = (f"We checked {n} title races in {F['leagues']} European leagues. {att} champions ({kit.pct(att, n)}) "
-            f"had the league's best attack, {dfn} ({kit.pct(dfn, n)}) its best defence. {F['both']} had both, "
-            f"{F['neither']} had neither.")
-    short = f"Best attack: {att} of {n} champions. Best defence: {dfn} of {n}."
-    caps = kit.make_captions("Attack wins games, defence wins titles?", long, short,
-                             "Your team can only fix one: attack or defence? Comment A or D",
-                             "Attack or defence: which wins titles?",
-                             "#football #premierleague #seriea #laliga #footballstats")
+    source = T("Data: Epifani match database · {k} leagues · 2021/22 to 2025/26 · tables rebuilt from results", k=lg)
+    long = T("We checked {n} title races in {k} European leagues. {a} champions ({ap}) had the league's best "
+             "attack, {d} ({dp}) its best defence. {b} had both, {x} had neither.", n=n, k=lg, a=att,
+             ap=kit.pct(att, n), d=dfn, dp=kit.pct(dfn, n), b=F["both"], x=F["neither"])
+    short = T("Best attack: {a} of {n} champions. Best defence: {d} of {n}.", a=att, d=dfn, n=n)
+    caps = kit.make_captions(T("Attack wins games, defence wins titles?"), long, short,
+                             T("Your team can only fix one: attack or defence? Comment A or D"),
+                             T("Attack or defence: which wins titles?"),
+                             T("#football #premierleague #seriea #laliga #footballstats"))
     return kit.finish(NAME, TITLE, scenes, source, caps, {k: v for k, v in F.items() if k != "rows"})
 
 

@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from core.reels import data, kit, shows
+from core.reels.lang import T, league as L, n as N, share as P
 
 NAME = "sure_thing"
 TITLE = "Odds under 1.20 = sure thing?"
@@ -59,35 +60,41 @@ def build() -> dict:
     per100_bad = round(100 * (n - won) / n)
     per100_lost = round(100 * lost / n)
     s0 = F["shocks"][0]
-    slips = shows.Slips("Real bets on the favourite under 1.20:", F["slips"],
-                        lambda shown, bad: f"{bad} of {shown} didn't win",
-                        caption=f"All {n}: {per100_bad} in 100 didn't win.")
-    slips.say = f"{per100_bad} in a hundred don't win. {per100_lost} lose outright."
-    slips.say_at = slips._end + 0.8
+    lg = F["leagues"]
+    slips = [dict(s, meta=f"{L(s['meta'].split(' · ')[0])} · {s['meta'].split(' · ')[1]}") for s in F["slips"]]
+    show = shows.Slips(T("Real bets on the favourite under 1.20:"), slips,
+                       lambda shown, bad: T("{bad} of {shown} didn't win", bad=bad, shown=shown),
+                       caption=T("All {n}: {k} in 100 didn't win.", n=N(n), k=per100_bad))
+    show.say = T("{k} in a hundred don't win. {j} lose outright.", k=per100_bad, j=per100_lost)
+    show.say_at = show._end + 0.8
     scenes = [
-        kit.Hook([("Odds under 1.20", 110, kit.CYAN), ("= sure thing?", 110, kit.WHITE)],
-                 [(f"We checked {n} of them.", 52, kit.WHITE),
-                  (f"{F['leagues']} European leagues · 2021/22 to 2025/26", 42, kit.GREY)],
-                 say="Odds under one twenty. Is it a sure thing?"),
-        slips,
-        kit.Bars("The biggest shocks", [
+        kit.Hook([(T("Odds under 1.20"), 110, kit.CYAN), (T("= sure thing?"), 110, kit.WHITE)],
+                 [(T("We checked {n} of them.", n=N(n)), 52, kit.WHITE),
+                  (T("{k} European leagues · 2021/22 to 2025/26", k=lg), 42, kit.GREY)],
+                 say=T("Odds under one twenty. Is it a sure thing?")),
+        show,
+        kit.Bars(T("The biggest shocks"), [
             {"label": f"{r['home']} {r['score']} {r['away']}", "frac": 1 / r["odds"],
-             "value": f"{r['odds']:.2f}", "sub": f"{r['fav']} lost · {r['season']}", "good": False}
+             "value": f"{r['odds']:.2f}", "sub": T("{fav} lost · {season}", fav=r["fav"], season=r["season"]),
+             "good": False}
             for r in F["shocks"]
-        ], note=f"Priced at {F['implied']:.0%} to win. They won {won / n:.0%}. The odds were honest."),
-        kit.End([("Biggest shock", 70, kit.WHITE), ("you've ever seen?", 90, kit.CYAN)],
-                cta="Comment the match", say="What's the biggest shock you've ever seen?"),
+        ], note=T("Priced at {p} to win. They won {w}. The odds were honest.", p=P(F["implied"]), w=P(won / n))),
+        kit.End([(T("Biggest shock"), 70, kit.WHITE), (T("you've ever seen?"), 90, kit.CYAN)],
+                cta=T("Comment the match"), say=T("What's the biggest shock you've ever seen?")),
     ]
-    source = (f"Data: Epifani match database · {F['leagues']} leagues · 2021/22 to 2025/26 "
-              "· closing 1X2 odds, favourite under 1.20")
-    long = (f"We checked {n} matches where the favourite was priced under 1.20 ({F['leagues']} European "
-            f"leagues, 2021/22 to 2025/26). {won} won ({won / n:.0%}), {draw} drew, {lost} lost. Biggest "
-            f"shock: {s0['home']} {s0['score']} {s0['away']} ({s0['season']}), {s0['fav']} at {s0['odds']:.2f}.")
-    short = f"{lost} of {n} 'sure things' lost outright. {s0['fav']} lost at {s0['odds']:.2f}."
-    caps = kit.make_captions("Odds under 1.20 = sure thing?", long, short,
-                             "Biggest shock you've ever seen? Comment the match",
-                             "How often does a 'sure thing' lose?",
-                             "#football #bundesliga #premierleague #footballstats")
+    source = T("Data: Epifani match database · {k} leagues · 2021/22 to 2025/26 "
+               "· closing 1X2 odds, favourite under 1.20", k=lg)
+    long = T("We checked {n} matches where the favourite was priced under 1.20 ({k} European leagues, "
+             "2021/22 to 2025/26). {won} won ({wp}), {draw} drew, {lost} lost. Biggest shock: {home} {score} "
+             "{away} ({season}), {fav} at {odds}.", n=N(n), k=lg, won=N(won), wp=P(won / n), draw=N(draw),
+             lost=N(lost), home=s0["home"], score=s0["score"], away=s0["away"], season=s0["season"],
+             fav=s0["fav"], odds=f"{s0['odds']:.2f}")
+    short = T("{lost} of {n} 'sure things' lost outright. {fav} lost at {odds}.", lost=N(lost), n=N(n),
+              fav=s0["fav"], odds=f"{s0['odds']:.2f}")
+    caps = kit.make_captions(T("Odds under 1.20 = sure thing?"), long, short,
+                             T("Biggest shock you've ever seen? Comment the match"),
+                             T("How often does a 'sure thing' lose?"),
+                             T("#football #bundesliga #premierleague #footballstats"))
     return kit.finish(NAME, TITLE, scenes, source, caps, F)
 
 

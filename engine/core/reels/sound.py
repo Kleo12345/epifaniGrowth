@@ -238,8 +238,11 @@ def write_wav(path: Path, duration: float, events: list, drums_from: float = 0.0
     vo, spans = np.zeros_like(m), []
     for t, samples, sr in voice or []:
         s = np.asarray(samples, dtype=float)
-        if sr != SR:   # plain linear resample; fine for speech
-            s = np.interp(np.arange(int(len(s) * SR / sr)) * sr / SR, np.arange(len(s)), s)
+        if sr != SR:   # band-limited resample (linear interpolation dulls and roughens speech)
+            from math import gcd
+            from scipy.signal import resample_poly
+            g = gcd(SR, sr)
+            s = resample_poly(s, SR // g, sr // g)
         s = s / max(1e-9, float(np.abs(s).max()))
         _add(vo, t, s, 0.9)
         spans.append((t, t + len(s) / SR))
