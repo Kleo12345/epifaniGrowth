@@ -231,8 +231,13 @@ def write_wav(path: Path, duration: float, events: list, drums_from: float = 0.0
               voice: list | None = None) -> Path:
     """voice: [(t_seconds, samples, sample_rate)] spoken lines; music and effects dip under them."""
     m = music(duration, drums_from)
+    hush = [(t, t + kw.get("length", 0.5)) for t, kind, kw in events if kind == "hush"]
+    if hush:                                          # a beat of silence: the music drops out completely
+        m = m * _duck(len(m), hush, depth=0.0, ramp=0.05)
     fx = np.zeros_like(m)
     for t, kind, kw in events:
+        if kind == "hush":
+            continue
         fn, gain = SFX[kind]
         _add(fx, t, fn(**kw), gain)
     vo, spans = np.zeros_like(m), []

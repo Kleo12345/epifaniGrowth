@@ -53,6 +53,38 @@ def ease(t: float) -> float:
     return 1 - (1 - t) ** 3
 
 
+def direction() -> bool:
+    """REEL_DIRECTION=on turns on the directed look (wind-up and settle on moves, one bright spot, a slow camera,
+    a silent beat before the answer). Off by default, so the reels that post every day only change when it is set."""
+    return os.getenv("REEL_DIRECTION", "off").strip().lower() in ("on", "1", "true", "yes")
+
+
+def ease_io(t: float) -> float:
+    """Slow start and slow stop (things in real life speed up and slow down)."""
+    t = min(max(t, 0.0), 1.0)
+    return 4 * t ** 3 if t < 0.5 else 1 - (-2 * t + 2) ** 3 / 2
+
+
+def spring(u: float) -> float:
+    """0 -> 1 like a damped spring: about 5% past the end, one small swing back, settled by u = 1."""
+    if u <= 0:
+        return 0.0
+    if u >= 1.2:
+        return 1.0
+    return 1 - math.exp(-7 * u) * (math.cos(7.14 * u) + 0.98 * math.sin(7.14 * u))
+
+
+def grow(t: float, dur: float = 0.8) -> float:
+    """A growing move with direction: a short pull-back first (negative values), then out on a spring that
+    overshoots a little and settles. Ends near the same time as ease(t / dur)."""
+    wind = 0.14
+    if t <= 0:
+        return 0.0
+    if t < wind:
+        return -0.06 * math.sin(math.pi * t / wind)
+    return spring((t - wind) / dur * 1.25)
+
+
 def pop(t: float) -> float:
     t = min(max(t, 0.0), 1.0)
     c = 1.9
@@ -133,6 +165,10 @@ class Hook:
         y += 60
         for s, size, col in self.subs:
             y = text_c(d, y, s, font(size, "Medium"), col, ease((t - 1.2) / 0.5)) + 10
+
+    def cam(self, t):
+        """(zoom, x, y): the reel opens slightly close and pulls back."""
+        return 1.06 - 0.06 * ease_io(t / 1.6), W / 2, self.y + 150
 
     def events(self, t0):
         return []
@@ -236,6 +272,17 @@ class Bars:
         """When bar k starts growing."""
         return 0.4 + k * self.gap + (self.last_pause if k == len(self.bars) - 1 else 0.0)
 
+    def winner(self) -> int:
+        """The bar the reel is about: the last one when it is held back for the answer, else the longest."""
+        n = len(self.bars)
+        return n - 1 if self.last_pause > 0 else max(range(n), key=lambda k: self.bars[k]["frac"])
+
+    def focus(self, t: float) -> float:
+        """0 -> 1 as the answer lands; with direction on, the other bars dim and the camera moves in."""
+        if not direction():
+            return 0.0
+        return ease_io((t - self.start(self.winner()) - 0.9) / 0.5)
+
     def draw(self, d, img, t):
         a = ease(t / 0.4)
         y = text_c(d, 220, self.title, font(58), WHITE, a)
@@ -243,32 +290,58 @@ class Bars:
         row = min(300, int((1380 - y) / max(1, n)))
         big = row >= 260
         full = 760
+        directed, win, foc = direction(), self.winner(), self.focus(t)
         for k, b in enumerate(self.bars):
             yy = y + 40 + k * row
             st = self.start(k)
-            g = ease((t - st) / 0.8)
-            col = GREEN if b.get("good") else RED
+            dim = 0.6 * foc if k != win else 0.0          # one bright spot: the rest fall back
+            col = mix(GREEN if b.get("good") else RED, BG, dim)
             d.text((100, yy), b["label"], font=font(48 if big else 40, "Medium"),
-                   fill=mix(BG, WHITE, ease((t - st) / 0.3)))
+                   fill=mix(BG, mix(WHITE, BG, dim), ease((t - st) / 0.3)))
             bh = 90 if big else 60
             by = yy + (70 if big else 56)
             d.rounded_rectangle((100, by, 100 + full, by + bh), radius=bh // 4, fill=DIM)
-            if g > 0:
-                d.rounded_rectangle((100, by, 100 + max(bh // 2, full * b["frac"] * g), by + bh),
-                                    radius=bh // 4, fill=col)
+            stub, target = bh // 2, max(bh // 2, full * b["frac"])
+            if directed:
+                g = grow(t - st, 0.8)
+                width = stub * (1 + 5 * g) if g < 0 else stub + (target - stub) * g
+                if t > st:
+                    d.rounded_rectangle((100, by, 100 + max(stub * 0.6, width), by + bh), radius=bh // 4, fill=col)
+                if k == win:
+                    self._spot = (100 + target / 2, by + bh / 2)
+            else:
+                g = ease((t - st) / 0.8)
+                if g > 0:
+                    d.rounded_rectangle((100, by, 100 + max(bh // 2, full * b["frac"] * g), by + bh),
+                                        radius=bh // 4, fill=col)
             ta = ease((t - st - 0.5) / 0.4)
             vf = font(56 if big else 44)
+            if directed and k == win:                      # the answer's number lands with a little pop
+                vf = font(max(8, int((56 if big else 44) * (0.6 + 0.4 * pop((t - st - 0.5) / 0.45)))))
             d.text((100, by + bh + 12), b["value"], font=vf, fill=mix(BG, col, ta))
             if b.get("sub"):
                 d.text((100 + d.textlength(b["value"], font=vf) + 28, by + bh + 22), b["sub"],
-                       font=font(38 if big else 32, "Regular"), fill=mix(BG, GREY, ta))
+                       font=font(38 if big else 32, "Regular"), fill=mix(BG, mix(GREY, BG, dim), ta))
         if self.note:
             text_c(d, 1400, self.note, font(46, "Medium"), CYAN, ease((t - self.start(n - 1) - self.gap - 0.6) / 0.5))
+
+    def spot(self, t):
+        """(x, y, strength) of the one bright spot, for the vignette in render()."""
+        x, y = getattr(self, "_spot", (W / 2, H / 2))
+        return x, y, self.focus(t)
+
+    def cam(self, t):
+        """(zoom, x, y): a slow push in toward the answer once it has landed."""
+        x, y = getattr(self, "_spot", (W / 2, H / 2))
+        return 1 + 0.06 * ease_io((t - self.start(self.winner()) - 0.7) / 2.4), x, y
 
     def events(self, t0):
         ev = [(t0, "whoosh", {})]
         n = len(self.bars)
-        if self.last_pause >= 0.6:   # build-up before the answer
+        if self.last_pause >= 0.6 and direction():   # build-up, then a beat of silence, then the answer hits
+            ev.append((t0 + self.start(n - 1) - 1.05, "riser", {"length": 0.8}))
+            ev.append((t0 + self.start(n - 1) - 0.25, "hush", {"length": 0.95}))
+        elif self.last_pause >= 0.6:   # build-up before the answer
             ev.append((t0 + self.start(n - 1) - 0.8, "riser", {"length": 0.8}))
         for k, b in enumerate(self.bars):
             ev.append((t0 + self.start(k) + 0.8, "pop" if b.get("good") else "thud",
@@ -340,6 +413,42 @@ def _voice_lines(scenes: list) -> list:
     return out
 
 
+_masks: dict = {}
+
+
+def _spot_mask(x: float, y: float) -> Image.Image:
+    """Grey-level mask: white in an oval around (x, y), falling to black away from it (cached per spot)."""
+    key = (int(x) // 8, int(y) // 8)
+    if key not in _masks:
+        small = Image.new("L", (W // 8, H // 8), 0)
+        sd = ImageDraw.Draw(small)
+        cx, cy = x / 8, y / 8
+        for i in range(24, 0, -1):                 # soft-edged oval, built from rings
+            rx, ry = 62 + i * 3.2, 34 + i * 2.6
+            sd.ellipse((cx - rx, cy - ry, cx + rx, cy + ry), fill=int(255 * (1 - i / 24) ** 0.7))
+        _masks[key] = small.resize((W, H), Image.BILINEAR)
+    return _masks[key]
+
+
+def _direct(img: Image.Image, scene, t: float) -> Image.Image:
+    """Directed look on a finished frame: darken around the scene's bright spot, then the camera move."""
+    spot = getattr(scene, "spot", None)
+    if spot:
+        x, y, s = spot(t)
+        if s > 0.01:
+            dark = Image.blend(Image.new("RGB", (W, H), BG), img, 1 - 0.45 * s)
+            img = Image.composite(img, dark, _spot_mask(x, y))
+    cam = getattr(scene, "cam", None)
+    if cam:
+        z, x, y = cam(t)
+        if z > 1.001:
+            cw, ch = W / z, H / z
+            x0 = min(max(x - cw / 2, 0), W - cw)
+            y0 = min(max(y - ch / 2, 0), H - ch)
+            img = img.resize((W, H), Image.BILINEAR, box=(x0, y0, x0 + cw, y0 + ch))
+    return img
+
+
 def render(scenes: list, out: Path, source: str = "") -> Path:
     """Draw every scene in order, add the soundtrack, write an H.264 MP4 (what all three platforms take)."""
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -368,6 +477,9 @@ def render(scenes: list, out: Path, source: str = "") -> Path:
         img = Image.new("RGB", (W, H), BG)
         d = ImageDraw.Draw(img)
         scenes[k].draw(d, img, t - starts[k])
+        if direction():
+            img = _direct(img, scenes[k], t - starts[k])
+            d = ImageDraw.Draw(img)
         if source and not isinstance(scenes[k], (Hook, End)):
             text_c(d, 1610, source, font(24, "Regular"), (90, 90, 100), max_w=980)
         ff.stdin.write(img.tobytes())
