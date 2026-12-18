@@ -70,3 +70,31 @@ def test_spanish_never_posts_to_english_x(monkeypatch):
     assert "x" in sp.configured_platforms()
     with accounts.use("es"):
         assert "x" not in sp.configured_platforms()
+
+
+def test_report_keeps_spanish_apart(tmp_path, monkeypatch):
+    from datetime import date, timedelta
+    from core import analytics, daily_report as dr
+    monkeypatch.setattr(analytics, "DB_PATH", tmp_path / "a.db")
+    today = date.today().isoformat()
+    yday = (date.today() - timedelta(days=1)).isoformat()
+    analytics.log_social_post("youtube", "en1", "u", {"kind": "reel", "voiceover": "English one."})
+    analytics.log_social_post("youtube_es", "es1", "u", {"kind": "reel", "voiceover": "Uno."})
+    analytics.log_social_post("tiktok_es", None, None, {"kind": "reel"})
+    analytics.save_post_metrics(yday, "youtube_es", "es1", {"views": 10})
+    analytics.save_post_metrics(today, "youtube_es", "es1", {"views": 25})
+    analytics.save_post_metrics(today, "youtube", "en1", {"views": 300})
+    analytics.save_account_metrics(today, "youtube", 4)
+    analytics.save_account_metrics(today, "youtube_es", 1)
+    text = dr.digest(today)
+    en, es = text.split("🇪🇸 SPANISH")
+    assert "youtube: views 300" in en and "youtube_es" not in en and "- youtube: 4" in en
+    assert "youtube_es: views 25 (+15)" in es and "- youtube_es: 1" in es
+    assert "tiktok_es: draft not posted in the app yet" in es
+
+
+def test_report_has_no_spanish_section_before_first_post(tmp_path, monkeypatch):
+    from core import analytics, daily_report as dr
+    monkeypatch.setattr(analytics, "DB_PATH", tmp_path / "a.db")
+    analytics.log_social_post("youtube", "en1", "u", {"kind": "reel"})
+    assert "SPANISH" not in dr.digest()

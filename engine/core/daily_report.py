@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from core import analytics
+from core import accounts, analytics
 from core.content_calendar import calendar_entry
 from core.script_generator import project_day
 from publishers import twitter_publisher, youtube_publisher
@@ -41,7 +41,7 @@ TZ = ZoneInfo("Europe/Athens")
 # ── Per-platform collectors: each returns ({post_id: metrics}, followers) ──
 
 def _instagram(post_ids: list[str]) -> tuple[dict, int | None]:
-    token = os.environ["INSTAGRAM_ACCESS_TOKEN"]
+    token = accounts.env("INSTAGRAM_ACCESS_TOKEN")
     out = {}
     for pid in post_ids:
         data = None
@@ -138,22 +138,29 @@ def collect(today: str | None = None) -> dict:
     rows = analytics.social_posts_since(LOOKBACK_DAYS)
     x_cutoff = (date.fromisoformat(today) - timedelta(days=X_LOOKBACK_DAYS)).isoformat()
     errors = {}
-    for p in configured_platforms():
-        mine = [r for r in rows if r["platform"] == p]
-        try:
-            if p == "tiktok":
-                metrics, followers = _tiktok(mine)
-            else:
-                ids = [r["post_id"] for r in mine if r["post_id"] and (p != "x" or r["date"] >= x_cutoff)]
-                metrics, followers = _COLLECTORS[p](ids)
-        except Exception as e:
-            # Instagram puts the token in the URL, and the URL lands in the error text.
-            errors[p] = re.sub(r"(access_token=)[^&\s;]+", r"\1***", str(e))[:200]
-            continue
-        for pid, m in metrics.items():
-            analytics.save_post_metrics(today, p, pid, m)
-        analytics.save_account_metrics(today, p, followers)
+    for acc in accounts.ACCOUNTS:   # "en", then the Spain mirror, stored as "<platform>_es"
+        with accounts.use(acc):
+            for p in configured_platforms():
+                name = p if acc == "en" else f"{p}_{acc}"
+                mine = [r for r in rows if r["platform"] == name]
+                try:
+                    if p == "tiktok":
+                        metrics, followers = _tiktok(mine)
+                    else:
+                        ids = [r["post_id"] for r in mine if r["post_id"] and (p != "x" or r["date"] >= x_cutoff)]
+                        metrics, followers = _COLLECTORS[p](ids)
+                except Exception as e:
+                    # Instagram puts the token in the URL, and the URL lands in the error text.
+                    errors[name] = re.sub(r"(access_token=)[^&\s;]+", r"\1***", str(e))[:200]
+                    continue
+                for pid, m in metrics.items():
+                    analytics.save_post_metrics(today, name, pid, m)
+                analytics.save_account_metrics(today, name, followers)
     return errors
+
+
+def _is_es(platform: str) -> bool:
+    return platform.endswith("_es")
 
 
 # ── Digest + analysis ────────────────────────────────────────────────
@@ -183,14 +190,27 @@ def digest(today: str | None = None, errors: dict | None = None) -> str:
         lines.append(f"Tomorrow's calendar: Day {day + 1} [{nxt['kind']}/{nxt['fam']}/{nxt['hook']}] — {nxt['topic']}")
 
     f_now, f_y, f_w = analytics.followers_on(today), analytics.followers_on(yesterday), analytics.followers_on(week_ago)
-    lines.append("\nFOLLOWERS:")
+    m_now, m_y = analytics.post_metrics_on(today), analytics.post_metrics_on(yesterday)
+    all_rows = analytics.social_posts_since(LOOKBACK_DAYS)
+    for es in (False, True):
+        if es and not any(_is_es(p) for p in f_now) and not any(_is_es(r["platform"]) for r in all_rows):
+            break
+        if es:
+            lines.append("\n\n🇪🇸 SPANISH — Epifani ES / @epifani_esp (same reels in Spanish, since 2026-12-19)")
+        lines += _section(today, {p: n for p, n in f_now.items() if _is_es(p) == es}, f_y, f_w,
+                          [r for r in all_rows if _is_es(r["platform"]) == es], m_now, m_y)
+    if errors:
+        lines.append("\nCOULD NOT COLLECT: " + "; ".join(f"{p}: {e}" for p, e in errors.items()))
+    return "\n".join(lines)
+
+
+def _section(today, f_now, f_y, f_w, rows, m_now, m_y) -> list[str]:
+    lines = ["\nFOLLOWERS:"]
     for p, n in sorted(f_now.items()):
         d1 = f" ({n - f_y[p]:+d} today)" if f_y.get(p) is not None and n is not None else ""
         d7 = f" ({n - f_w[p]:+d} in 7d)" if f_w.get(p) is not None and n is not None else ""
         lines.append(f"- {p}: {n}{d1}{d7}")
 
-    m_now, m_y = analytics.post_metrics_on(today), analytics.post_metrics_on(yesterday)
-    rows = analytics.social_posts_since(LOOKBACK_DAYS)
     lines.append("\nPOSTS (latest numbers; + = growth since yesterday):")
     by_day: dict = {}
     for r in rows:
@@ -204,14 +224,12 @@ def digest(today: str | None = None, errors: dict | None = None) -> str:
         for r in group:
             key = (r["platform"], r["post_id"])
             stats = _fmt_metrics(m_now[key], m_y.get(key)) if key in m_now else (
-                "draft not posted in the app yet" if r["platform"] == "tiktok" and not r["post_id"]
+                "draft not posted in the app yet" if r["platform"].startswith("tiktok") and not r["post_id"]
                 else "no numbers yet")
             lines.append(f"  {r['platform']}: {stats}")
     if not rows:
         lines.append("- nothing posted yet")
-    if errors:
-        lines.append("\nCOULD NOT COLLECT: " + "; ".join(f"{p}: {e}" for p, e in errors.items()))
-    return "\n".join(lines)
+    return lines
 
 
 _ANALYST = """You are the growth analyst for Epifani, a solo founder's AI football-prediction
@@ -223,7 +241,9 @@ fans, on test against the videos since 2026-11-20; its "opening line" is the sli
 has no watch time, so judge it on reach, saves, shares and follows) or series (an episode of "The
 Wrong Signing", a cartoon serial whose viewers vote in the comments on what happens next; its day
 number is the episode number and comments are its key metric); fam = content family; hook =
-opening style.
+opening style. A "🇪🇸 SPANISH" section, when present, is the Spain mirror (Epifani ES on
+YouTube, @epifani_esp on TikTok/Instagram): the same reels re-voiced in Spanish, started
+2026-12-19 from zero followers. Report it in one separate line, compared with English.
 
 Hard constraint: the account must read as a developer building an AI in public, never a
 tipster/betting account (platforms remove betting-advice content). Never suggest betting
