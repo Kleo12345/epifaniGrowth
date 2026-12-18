@@ -16,6 +16,8 @@ from pathlib import Path
 import requests
 from dotenv import load_dotenv
 
+from core import accounts
+
 load_dotenv()
 
 # We keep these for backwards compatibility with the scheduler/dashboard,
@@ -30,6 +32,7 @@ IG_GRAPH = "https://graph.instagram.com/v24.0"
 def save_env_value(key: str, value: str) -> None:
     """Rewrite (or append) KEY=value in engine/.env and the live process env —
     used to persist rotated OAuth tokens so they survive a daemon restart."""
+    key = accounts.key(key)          # TIKTOK_REFRESH_TOKEN -> TIKTOK_REFRESH_TOKEN_ES for the Spanish account
     lines = ENV_PATH.read_text(encoding="utf-8").splitlines() if ENV_PATH.exists() else []
     for i, line in enumerate(lines):
         if line.startswith(f"{key}="):
@@ -49,7 +52,7 @@ def refresh_instagram_token() -> int:
     Returns the new token's lifetime in days."""
     resp = requests.get(
         "https://graph.instagram.com/refresh_access_token",
-        params={"grant_type": "ig_refresh_token", "access_token": os.environ["INSTAGRAM_ACCESS_TOKEN"]},
+        params={"grant_type": "ig_refresh_token", "access_token": accounts.env("INSTAGRAM_ACCESS_TOKEN")},
         timeout=30,
     )
     resp.raise_for_status()
@@ -63,9 +66,9 @@ def tiktok_access_token() -> str:
     (tools/tiktok_auth.py writes them), mint a fresh one each call and persist the
     rotated refresh token; otherwise fall back to a static TIKTOK_ACCESS_TOKEN."""
     key, secret = os.getenv("TIKTOK_CLIENT_KEY", ""), os.getenv("TIKTOK_CLIENT_SECRET", "")
-    refresh = os.getenv("TIKTOK_REFRESH_TOKEN", "")
+    refresh = accounts.env("TIKTOK_REFRESH_TOKEN", "")
     if not (key and secret and refresh):
-        return os.getenv("TIKTOK_ACCESS_TOKEN", "")
+        return accounts.env("TIKTOK_ACCESS_TOKEN", "")
     resp = requests.post(
         "https://open.tiktokapis.com/v2/oauth/token/",
         data={"client_key": key, "client_secret": secret,
@@ -83,16 +86,16 @@ def tiktok_access_token() -> str:
 
 
 def tiktok_configured() -> bool:
-    if os.getenv("TIKTOK_REFRESH_TOKEN"):
+    if accounts.env("TIKTOK_REFRESH_TOKEN"):
         return True
-    t = os.getenv("TIKTOK_ACCESS_TOKEN", "").lower()
+    t = accounts.env("TIKTOK_ACCESS_TOKEN", "").lower()
     return bool(t) and t not in ("manual", "local", "telegram")
 
 
 def is_configured() -> bool:
     """Check if either Instagram or TikTok credentials are configured."""
-    has_instagram = bool(os.getenv("INSTAGRAM_ACCESS_TOKEN"))
-    has_tiktok = bool(os.getenv("TIKTOK_ACCESS_TOKEN"))
+    has_instagram = bool(accounts.env("INSTAGRAM_ACCESS_TOKEN"))
+    has_tiktok = bool(accounts.env("TIKTOK_ACCESS_TOKEN"))
     return has_instagram or has_tiktok
 
 
@@ -260,7 +263,7 @@ def _create_instagram_container(video_path: Path, caption: str) -> str:
 
 def _post_instagram(video_path: Path, caption: str) -> str:
     """Publish video to Instagram Reels via new Instagram Business API."""
-    access_token = os.getenv("INSTAGRAM_ACCESS_TOKEN")
+    access_token = accounts.env("INSTAGRAM_ACCESS_TOKEN")
 
     if not access_token:
         raise ValueError("Instagram credentials missing. Need INSTAGRAM_ACCESS_TOKEN in .env")
@@ -454,7 +457,7 @@ def post_video(
     
     # Filter to only the platforms that have environment variables configured
     configured_platforms = []
-    if "instagram" in platforms and os.getenv("INSTAGRAM_ACCESS_TOKEN"):
+    if "instagram" in platforms and accounts.env("INSTAGRAM_ACCESS_TOKEN"):
         configured_platforms.append("instagram")
     if "tiktok" in platforms and tiktok_configured():
         configured_platforms.append("tiktok")

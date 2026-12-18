@@ -16,6 +16,7 @@ import requests
 
 from core import analytics
 from core.script_generator import JourneyScript, platform_captions
+from core import accounts
 from publishers import twitter_publisher, youtube_publisher
 from publishers import upload_post_publisher as ig_tiktok
 
@@ -24,10 +25,11 @@ PLATFORMS = ("instagram", "tiktok", "youtube", "x")
 
 def configured_platforms() -> list[str]:
     connected = {
-        "instagram": bool(os.getenv("INSTAGRAM_ACCESS_TOKEN")),
+        "instagram": bool(accounts.env("INSTAGRAM_ACCESS_TOKEN")),
         "tiktok": ig_tiktok.tiktok_configured(),
         "youtube": youtube_publisher.is_configured(),
-        "x": twitter_publisher.is_configured(),
+        # X has one login (no _ES keys): it would post the Spanish reel on the English account
+        "x": twitter_publisher.is_configured() and accounts.current() == "en",
     }
     skip = {p.strip().lower() for p in os.getenv("SOCIAL_SKIP", "").split(",")}
     return [p for p in PLATFORMS if connected[p] and p not in skip]
@@ -37,7 +39,7 @@ def _instagram_permalink(media_id: str) -> str | None:
     try:
         r = requests.get(f"{ig_tiktok.IG_GRAPH}/{media_id}",
                          params={"fields": "permalink",
-                                 "access_token": os.environ["INSTAGRAM_ACCESS_TOKEN"]},
+                                 "access_token": accounts.env("INSTAGRAM_ACCESS_TOKEN")},
                          timeout=20)
         return r.json().get("permalink")
     except Exception:
@@ -65,13 +67,15 @@ def _post_one(platform: str, video_path: str, caption: str, hashtags: str) -> tu
 
 
 def publish(video_path: str, script: dict, meta: dict, platforms: list[str],
-            captions: dict | None = None) -> dict:
+            captions: dict | None = None, log_as: str = "{p}") -> dict:
     """Post to each platform in `platforms`.
 
     script   : {day, milestone, voiceover, caption, hashtags} as saved in the daemon state.
     meta     : {kind, fam, hook} — logged with each post so the report can compare formats.
     captions : the per-platform captions previewed in Telegram, so what you approved is
                exactly what's posted; written fresh only if missing.
+    log_as   : platform name in analytics.db; the Spain mirror logs "{p}_es" so the nightly
+               report (English accounts only) never mixes its posts in.
     Returns {platform: {"ok": bool, "url": str|None, "caption": str, "error": str|None}}.
     """
     js = JourneyScript(day=script.get("day", 0), milestone=script.get("milestone", ""),
@@ -87,7 +91,7 @@ def publish(video_path: str, script: dict, meta: dict, platforms: list[str],
             print(f"  ✗ {p} post failed: {e}")
             results[p] = {"ok": False, "url": None, "caption": cap["caption"], "error": str(e)[:300]}
             continue
-        analytics.log_social_post(p, post_id, url, {
+        analytics.log_social_post(log_as.format(p=p), post_id, url, {
             **meta, "day": js.day, "caption": cap["caption"], "voiceover": js.voiceover,
         })
         results[p] = {"ok": True, "url": url, "caption": f"{cap['caption']}\n\n{cap['hashtags']}",

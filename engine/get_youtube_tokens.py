@@ -50,7 +50,7 @@ class OAuthCallbackHandler(BaseHTTPRequestHandler):
         return
 
 
-def get_tokens(client_id, client_secret):
+def get_tokens(client_id, client_secret, account="en", hint=""):
     # Step 1: Generate Authorization URL
     auth_url = (
         "https://accounts.google.com/o/oauth2/v2/auth?"
@@ -60,6 +60,7 @@ def get_tokens(client_id, client_secret):
         f"scope={' '.join(SCOPES)}&"
         "access_type=offline&"
         "prompt=consent"
+        + (f"&login_hint={hint}" if hint else "")
     )
 
     print("\n======================================================================")
@@ -71,7 +72,8 @@ def get_tokens(client_id, client_secret):
     
     # Try to open browser
     try:
-        webbrowser.open(auth_url)
+        if account == "en":
+            webbrowser.open(auth_url)
     except Exception:
         pass
 
@@ -109,7 +111,7 @@ def get_tokens(client_id, client_secret):
     # write the new token into .env in place (never printed, so it stays out of the terminal history)
     lines = open(ENV).read().splitlines() if os.path.exists(ENV) else []
     new = {"YOUTUBE_CLIENT_ID": client_id, "YOUTUBE_CLIENT_SECRET": client_secret,
-           "YOUTUBE_REFRESH_TOKEN": refresh_token}
+           ("YOUTUBE_REFRESH_TOKEN_ES" if account == "es" else "YOUTUBE_REFRESH_TOKEN"): refresh_token}
     out = [f"{l.split('=', 1)[0]}={new.pop(l.split('=', 1)[0])}" if l.split("=", 1)[0] in new else l for l in lines]
     out += [f"{k}={v}" for k, v in new.items()]
     with open(ENV, "w") as f:
@@ -136,4 +138,10 @@ if __name__ == "__main__":
         print("Error: Client ID and Client Secret are required.")
         sys.exit(1)
 
-    get_tokens(client_id, client_secret)
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--account", default="en", choices=("en", "es"),
+                    help="es = Spain channel Epifani ES -> YOUTUBE_REFRESH_TOKEN_ES")
+    ap.add_argument("--hint", default="", help="email to preselect on Google's account chooser")
+    a = ap.parse_args()
+    get_tokens(client_id, client_secret, a.account, a.hint)

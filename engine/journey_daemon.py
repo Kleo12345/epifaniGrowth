@@ -61,7 +61,8 @@ from core.script_generator import (
     platform_captions,
     project_day,
 )
-from core import analytics, reels, series, slides, won_tickets
+from core import accounts, analytics, reels, series, slides, won_tickets
+from core.reels import lang
 from core.video_builder import build_journey_video, stop_mpt
 from publishers.upload_post_publisher import (post_instagram_carousel, post_instagram_story,
                                               refresh_instagram_token)
@@ -245,10 +246,40 @@ def _build_reel(state: dict) -> None:
                          "hashtags": res["captions"]["instagram"]["hashtags"]})
     _save_state(state)
     tg.send_message(_caption_preview(res["captions"]))
+    _build_reel_es(state)   # before the Approve video, so one tap posts both
     msg = tg.send_video(res["video_path"], reply_markup=tg.APPROVE_KEYBOARD,
                         caption=f"Reel: {res['title']} ({reels.left() - 1} more in the queue after this)")
     state["video_message_id"] = msg["message_id"]
     _save_state(state)
+
+
+def _es_platforms() -> list[str]:
+    with accounts.use("es"):
+        return configured_platforms()
+
+
+def _build_reel_es(state: dict) -> None:
+    """Spain mirror: build the next Spanish reel (own queue, see core/reels) when a Spanish
+    account is connected. Approve on the English video posts this one too. Never raises:
+    a Spanish failure must not cost the English post."""
+    state.update(reel_es=None, video_path_es=None, captions_es=None, posted_es={})
+    if not _es_platforms():
+        return
+    try:
+        mod = reels.next_reel(es=True)
+        if mod is None:
+            tg.send_message("🇪🇸 No Spanish reel left in the queue.")
+            return
+        with lang.use("es"):
+            res = mod.build()
+        state.update(reel_es=res["name"], video_path_es=res["video_path"], captions_es=res["captions"])
+        _save_state(state)
+        tg.send_video(res["video_path"], caption=f"🇪🇸 Spanish: {res['title']} — Approve below posts it "
+                                                 f"to {', '.join(_es_platforms())} as well")
+    except Exception as e:
+        print(f"  ⚠ Spanish reel failed: {e}")
+        state.update(reel_es=None, video_path_es=None, captions_es=None)
+        tg.send_message(f"🇪🇸 Spanish reel failed, English is unaffected: {str(e)[:200]}")
 
 
 def _build_and_send(state: dict) -> None:
@@ -418,14 +449,55 @@ def _catch_up_if_missed() -> None:
 # ── Posting + nightly report ───────────────────────────────────────
 
 def _publish(state: dict) -> None:
-    """Post the approved video to every connected platform not already posted to."""
+    """Post the approved video to every connected platform not already posted to, then the
+    Spanish version to the Spanish accounts."""
+    failed = _publish_en(state)
+    failed += _publish_es(state)
+    if failed:
+        tg.send_message("Some platforms failed: " + ", ".join(failed), reply_markup=tg.RETRY_POST_KEYBOARD)
+
+
+def _publish_es(state: dict) -> list[str]:
+    if not state.get("video_path_es"):
+        return []
+    posted = state.setdefault("posted_es", {})
+    try:
+        with accounts.use("es"):
+            todo = [p for p in configured_platforms() if p not in posted]
+            if not todo:
+                return []
+            tg.send_message(f"🇪🇸 Posting the Spanish reel to {', '.join(todo)}...")
+            results = publish(state["video_path_es"], {"milestone": state["reel_es"]},
+                              {"kind": "reel"}, todo, captions=state["captions_es"], log_as="{p}_es")
+    except Exception as e:
+        tg.send_message(f"🇪🇸 ✗ Spanish posting failed: {str(e)[:200]}")
+        return ["spanish"]
+    lines, failed = [], []
+    for p, r in results.items():
+        if r["ok"]:
+            posted[p] = r["url"]
+            lines.append(f"🇪🇸 ✅ {p}: " + ("draft is in the Epifani_ESP TikTok inbox — switch to that account, "
+                                           f"paste this caption, tap Post.\n{r['caption']}" if p == "tiktok"
+                                           else r["url"] or "posted"))
+        else:
+            failed.append(f"{p} (ES)")
+            lines.append(f"🇪🇸 ✗ {p}: {r['error']}")
+    if posted:
+        reels.mark_posted(state["reel_es"], es=True)
+    _save_state(state)
+    tg.send_message("\n\n".join(lines))
+    return failed
+
+
+def _publish_en(state: dict) -> list[str]:
     posted = state.setdefault("posted", {})
     todo = [p for p in configured_platforms() if p not in posted]
     if not todo:
-        tg.send_message(f"✅ Approved — {state['video_path']}\n"
-                        + ("Already posted everywhere." if posted else
-                           "No social accounts connected yet — post it yourself."))
-        return
+        if not state.get("video_path_es"):
+            tg.send_message(f"✅ Approved — {state['video_path']}\n"
+                            + ("Already posted everywhere." if posted else
+                               "No social accounts connected yet — post it yourself."))
+        return []
     tg.send_message(f"📤 Posting to {', '.join(todo)}...")
     meta = {k: state.get(k) for k in ("kind", "fam", "hook")}
     results = publish(state["video_path"], state.get("script") or {}, meta, todo,
@@ -447,8 +519,8 @@ def _publish(state: dict) -> None:
     if state.get("kind") == "reel" and state.get("reel") and posted:
         reels.mark_posted(state["reel"])   # out on at least one platform: tomorrow builds the next reel
     _save_state(state)
-    tg.send_message("\n\n".join(lines),
-                    reply_markup=tg.RETRY_POST_KEYBOARD if failed else None)
+    tg.send_message("\n\n".join(lines))
+    return failed
 
 
 def job_nightly_report() -> None:
@@ -460,6 +532,12 @@ def job_nightly_report() -> None:
             tg.send_message(f"⚠️ Instagram token refresh failed ({e}). If it has expired, "
                             "generate a new one in the Meta developer dashboard and put it in "
                             "INSTAGRAM_ACCESS_TOKEN in engine/.env.")
+    if os.getenv("INSTAGRAM_ACCESS_TOKEN_ES"):
+        try:
+            with accounts.use("es"):
+                refresh_instagram_token()
+        except Exception as e:
+            tg.send_message(f"⚠️ Spanish Instagram token refresh failed ({e}).")
     try:
         tg.send_message(daily_report())
     except Exception as e:

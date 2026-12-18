@@ -3,6 +3,8 @@ Direct publisher for YouTube Shorts using YouTube Data API v3 via official Googl
 Does not require heavy Google libraries.
 """
 import os
+
+from core import accounts
 import time
 from pathlib import Path
 import requests
@@ -15,14 +17,14 @@ def is_configured() -> bool:
     """Check if YouTube credentials are configured in .env (the .env.example
     `your_..._here` placeholders don't count)."""
     keys = ("YOUTUBE_CLIENT_ID", "YOUTUBE_CLIENT_SECRET", "YOUTUBE_REFRESH_TOKEN")
-    return all(os.getenv(k) and not os.getenv(k).startswith("your_") for k in keys)
+    return all(accounts.env(k) and not accounts.env(k).startswith("your_") for k in keys)
 
 
 def _get_access_token() -> str:
     """Refresh the OAuth 2.0 access token using the refresh token."""
     client_id = os.getenv("YOUTUBE_CLIENT_ID")
     client_secret = os.getenv("YOUTUBE_CLIENT_SECRET")
-    refresh_token = os.getenv("YOUTUBE_REFRESH_TOKEN")
+    refresh_token = accounts.env("YOUTUBE_REFRESH_TOKEN")
 
     if not client_id or not client_secret or not refresh_token:
         raise ValueError(
